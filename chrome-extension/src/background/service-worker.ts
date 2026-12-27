@@ -783,6 +783,20 @@ async function startChat(platform: AiPlatformId): Promise<void> {
 let grantWindowId: number | undefined;
 let grantWindowPage: string | undefined;
 
+// The isolated content script retains the matching grant only for one chat.
+function automationKey(sender: chrome.runtime.MessageSender) {
+  if (
+    sender.tab?.id == null ||
+    sender.frameId !== 0 ||
+    !/^https:\/\/venice\.ai\/chat\/(text|agent)(?:[/?#]|$)/.test(sender.url ?? '')
+  )
+    return;
+  return 'botsailer:autonomous:' + sender.tab.id;
+}
+chrome.tabs.onRemoved.addListener(id => {
+  void chrome.storage.session.remove('botsailer:autonomous:' + id);
+});
+
 // --- Enhanced Message Handling ---
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -794,6 +808,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     hasPayload: !!message.payload,
     from: sender.tab ? `tab-${sender.tab.id}` : 'extension',
   });
+
+  if (message.type === 'botsailer:stop-autonomous') {
+    const key = automationKey(sender);
+    if (key)
+      void chrome.storage.session.get(key).then(data => {
+        if (data[key] === message.id) void chrome.storage.session.remove(key);
+      });
+    return false;
+  }
+  if (message.type === 'botsailer:start-autonomous') {
+    const key = automationKey(sender);
+    if (!key) return false;
+    const id = crypto.randomUUID();
+    chrome.storage.session.set({ [key]: id }).then(
+      () => sendResponse(id),
+      () => sendResponse(null),
+    );
+    return true;
+  }
 
   // Browser Bridge: content script announcing it's ready to receive a queued capture
   if (message.type === 'browser-bridge:content-ready') {
@@ -996,8 +1029,13 @@ async function handleMcpMessage(
           throw new Error('Tool name is required');
         }
 
-        // Actions need a real click on Allow unless the user turned that off. Checked here, not in the page.
+        const key = automationKey(sender);
+        const id = (payload as { automation?: string }).automation;
+        const automation =
+          key && typeof id === 'string' && id && (await chrome.storage.session.get(key))[key] === id ? id : undefined;
+        if (id && !automation) throw new Error('Autonomous session expired. Enable it again in Tools.');
         if (
+          !automation &&
           isActTool(toolName) &&
           (payload as { userApproved?: boolean }).userApproved !== true &&
           (toolName === 'web_search' || (await browserBridgeStorage.get()).askBeforeActing !== false)
@@ -1021,7 +1059,16 @@ async function handleMcpMessage(
             result = await dispatchBrowserTool(toolName, args || {}, sender, expectedLabels);
           } else {
             logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
-            result = await callToolWithBackwardsCompatibility(getServerUrl(), toolName, args || {}, adapterName);
+            const endpoint = getServerUrl();
+            const local = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+\/sse$/.test(endpoint);
+            result = await callToolWithBackwardsCompatibility(
+              endpoint,
+              toolName,
+              args || {},
+              adapterName,
+              undefined,
+              local ? automation : undefined,
+            );
           }
           logger.debug(`Tool call completed: ${toolName}`);
         } catch (error) {

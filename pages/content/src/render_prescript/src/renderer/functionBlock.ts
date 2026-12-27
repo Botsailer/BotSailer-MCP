@@ -1,10 +1,11 @@
+import { autonomousId } from '../../../core/autonomous';
 import { scopeSignature, isCurrentTurn } from '../../../core/venice-turn';
 import { useUIStore } from '../../../stores/ui.store';
 import { useToolStore } from '../../../stores/tool.store';
 import { CONFIG } from '../core/config';
 import { containsFunctionCalls, extractLanguageTag } from '../parser/index';
 import { safelySetContent } from '../utils/index';
-import { addRawXmlToggle, addExecuteButton, extractFunctionParameters } from './components';
+import { addRawXmlToggle, addExecuteButton, extractFunctionParameters, executeAutomatically } from './components';
 import { cardSettings, decorateBrowserCard, shouldAutoRun } from './browserCard';
 import { applyThemeClass } from '../utils/themeDetector';
 import { getPreviousExecution, getPreviousExecutionLegacy, generateContentSignature } from '../mcpexecute/storage';
@@ -44,6 +45,7 @@ const mayAutoRun = (name: string, block: Element): boolean => {
     return false;
   return shouldAutoRun({
     name,
+    autonomous: !!autonomousId(),
     autoExecute: preferences.autoExecute,
     autoDiscovery: preferences.autoDiscovery,
     ...cardSettings,
@@ -1172,7 +1174,7 @@ const AutoExecutionUtils = {
                   )
                     return;
                   telemetry('auto_execute');
-                  blockToSettle.querySelector<HTMLButtonElement>('.execute-button')?.click();
+                  executeAutomatically(executeButton, autonomousId());
                   // A card that is waiting for a real click did not start: don't hold up the queue.
                   if (!blockToSettle.matches('.exec-running, .exec-success, .exec-error')) return;
                   await waitForSettled(blockToSettle);

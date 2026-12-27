@@ -141,7 +141,7 @@ export class SSEPlugin implements ITransportPlugin {
     }
   }
 
-  async callTool(client: Client, toolName: string, args: any): Promise<any> {
+  async callTool(client: Client, toolName: string, args: any, automation?: string): Promise<any> {
     if (!this.isConnected()) {
       throw new Error('SSE Plugin: Not connected');
     }
@@ -149,7 +149,11 @@ export class SSEPlugin implements ITransportPlugin {
     logger.debug(`Calling tool: ${toolName}`);
 
     try {
-      const result = await client.callTool({ name: toolName, arguments: args });
+      const result = await client.callTool({
+        name: toolName,
+        arguments: args,
+        ...(automation && { _meta: { 'botsailer.app/automation': automation } }),
+      });
       logger.debug(`Tool call completed: ${toolName}`);
       return result;
     } catch (error) {

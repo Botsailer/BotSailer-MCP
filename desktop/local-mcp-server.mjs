@@ -32,7 +32,7 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
     const mcp = new McpServer({ name: 'BotSailer', version: desktopPackage.version });
     const isSessionActive = () => sessions.has(transport.sessionId);
     for (const [name, [description, fields]] of Object.entries(operations)) {
-      mcp.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (args, { signal }) => {
+      mcp.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (args, { signal, _meta }) => {
         if (pending) return makeToolResponse('Another request is awaiting approval. Retry separately.', true);
         if (
           current &&
@@ -42,7 +42,9 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
           return makeToolResponse('A project command is running. Wait for it to finish.', true);
         pending = true;
         try {
-          if (!(await requestDesktopApproval(name, args, origin, signal)))
+          const key = _meta?.['botsailer.app/automation'];
+          const automation = typeof key === 'string' && /^[a-f0-9-]{36}$/.test(key) ? key : undefined;
+          if (!(await requestDesktopApproval(name, args, origin, signal, transport.sessionId, automation)))
             return makeToolResponse('Declined or timed out on the desktop.', true);
           if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
           if (name === 'run_command') {

@@ -1,3 +1,4 @@
+import { useFileResults, setFileResults, useAutonomous, startAutonomous, stopAutonomous } from '../../core/autonomous';
 import type React from 'react';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -607,7 +608,7 @@ interface ToggleItemProps {
   label: string;
   checked: boolean;
   disabled: boolean;
-  onChange: (checked: boolean) => void;
+  onChange: (checked: boolean, event: Event) => void;
 }
 
 const ToggleItem: React.FC<ToggleItemProps> = ({ id, label, checked, disabled, onChange }) => {
@@ -644,7 +645,7 @@ const ToggleItem: React.FC<ToggleItemProps> = ({ id, label, checked, disabled, o
               id={id}
               checked={checked}
               disabled={disabled}
-              onChange={e => onChange(e.target.checked)}
+              onChange={e => onChange(e.target.checked, e.nativeEvent)}
             />
             <span
               className="mcp-toggle-slider"
@@ -674,6 +675,9 @@ const ToggleItem: React.FC<ToggleItemProps> = ({ id, label, checked, disabled, o
 export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adapterButtonConfig, adapterName }) => {
   const isDarkMode = useThemeDetector();
 
+  const autonomous = !!useAutonomous();
+  const fileResults = useFileResults();
+  const venice = adapterName === 'VeniceAdapter';
   // Use Zustand hooks for adapter and user preferences
   const { plugin: activePlugin, insertText, attachFile, isReady: isAdapterActive } = useCurrentAdapter();
   const { preferences, updatePreferences } = useUserPreferences();
@@ -868,6 +872,7 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     logger.debug(`MCP toggle changed to: ${checked}`);
 
     // Update the persistent MCP state in store (this will automatically control sidebar visibility)
+    if (!checked) stopAutonomous();
     setMCPEnabled(checked, 'mcp-popover-user-toggle');
 
     // Also inform the legacy toggle state manager for compatibility
@@ -1311,7 +1316,7 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
         alt="BotSailer logo"
         style={{ width: '20px', height: '20px', marginRight: '1px', verticalAlign: 'middle', borderRadius: '50%' }}
       />
-      Tools
+      {autonomous ? 'Autonomous' : 'Tools'}
     </>
   );
 
@@ -1446,26 +1451,48 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
             <ToggleItem
               id="auto-insert-toggle"
               label="Add results"
-              checked={state.autoInsert}
-              disabled={autoInsertDisabled}
+              checked={autonomous || state.autoInsert}
+              disabled={autonomous || autoInsertDisabled}
               onChange={handleAutoInsert}
             />
             <ToggleItem
               id="auto-submit-toggle"
               label="Send results"
-              checked={state.autoSubmit}
-              disabled={autoSubmitDisabled}
+              checked={autonomous || state.autoSubmit}
+              disabled={autonomous || autoSubmitDisabled}
               onChange={handleAutoSubmit}
             />
             <ToggleItem
               id="auto-execute-toggle"
               label="Auto mode"
-              checked={state.autoExecute && state.autoInsert && state.autoSubmit}
-              disabled={autoExecuteDisabled}
+              checked={autonomous || (state.autoExecute && state.autoInsert && state.autoSubmit)}
+              disabled={autonomous || autoExecuteDisabled}
               onChange={handleAutoExecute}
             />
+            {venice && (
+              <ToggleItem
+                id="autonomous-toggle"
+                label="Autonomous"
+                checked={autonomous}
+                disabled={!state.mcpEnabled}
+                onChange={(checked, event) => (checked ? void startAutonomous(event) : stopAutonomous())}
+              />
+            )}
+            {venice && autonomous && (
+              <ToggleItem
+                id="file-results-toggle"
+                label="Send as file"
+                checked={fileResults}
+                disabled={false}
+                onChange={setFileResults}
+              />
+            )}
             <div style={{ fontSize: 11, lineHeight: 1.4, color: theme.secondaryText }}>
-              Auto mode runs tools and sends results. Search, desktop approvals and browser permissions still apply.
+              {venice
+                ? autonomous
+                  ? 'Runs and sends in this chat. Type AUTO once in the EXE for desktop tools. MANUAL revokes access.'
+                  : 'Autonomous runs enabled tools and sends results in this chat. Desktop needs one approval.'
+                : 'Auto mode runs tools and sends results. Search, desktop approvals and browser permissions still apply.'}
             </div>
             <button
               className="mcp-instruction-btn"

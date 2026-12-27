@@ -357,6 +357,10 @@ class InputChipManager {
     );
   }
 
+  hasPending(): boolean {
+    return this.chips.length > 0 || this.flushing;
+  }
+
   /** Whether a chip of this kind is still waiting to be sent. */
   has(source: ChipSource): boolean {
     return this.chips.some(c => c.source === source);

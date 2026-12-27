@@ -193,8 +193,30 @@ test('Venice extension integration', async t => {
         await page.locator('#reply .exec-success').nth(2).waitFor();
         await page.waitForTimeout(1000);
         assert.equal(await page.evaluate(() => window.sent.length), 0);
-        await button.evaluate(b => b.setAttribute('aria-label', 'Submit chat'));
+        // Empty prompts show Voice. Send appears only after a controlled input update.
+        await button.evaluate(b => {
+          const voice = document.createElement('button');
+          voice.type = 'button';
+          voice.setAttribute('aria-label', 'Voice mode');
+          voice.onclick = () => {
+            window.voiceClicked = true;
+          };
+          b.replaceWith(voice);
+          document.querySelector('#chat textarea').addEventListener(
+            'input',
+            () => {
+              b.setAttribute('aria-label', 'Send');
+              b.disabled = true;
+              setTimeout(() => voice.replaceWith(b), 450);
+              setTimeout(() => {
+                b.disabled = false;
+              }, 750);
+            },
+            { once: true },
+          );
+        });
         await page.waitForFunction(() => window.sent.length === 1);
+        assert.equal(await page.evaluate(() => !!window.voiceClicked), false);
         const first = (await page.evaluate(() => window.sent))[0][1];
         assert.deepEqual(
           [...first.matchAll(/<function_result call_id="(\d+)">/g)].map(m => m[1]),
@@ -215,4 +237,103 @@ test('Venice extension integration', async t => {
       },
     );
   }
+});
+
+test('Venice Autonomous batches tab reads and search errors and expires on navigation', async t => {
+  // Simulate site access only in a temporary extension/profile. All pages use local fixtures.
+  const fs = require('node:fs');
+  const ext = fs.mkdtempSync(resolve(require('node:os').tmpdir(), 'botsailer-browser-'));
+  fs.cpSync(resolve(__dirname, '../dist'), ext, { recursive: true });
+  const manifest = require(resolve(ext, 'manifest.json'));
+  manifest.host_permissions.push('<all_urls>');
+  delete manifest.optional_host_permissions;
+  fs.writeFileSync(resolve(ext, 'manifest.json'), JSON.stringify(manifest));
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium',
+    executablePath: process.env.CHROMIUM_PATH,
+    headless: true,
+    viewport: { width: 1920, height: 1000 },
+    ignoreDefaultArgs: ['--disable-extensions'],
+    args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext],
+  });
+  t.after(async () => {
+    await context.close();
+    fs.rmSync(ext, { recursive: true, force: true });
+  });
+  await context.route('**/*', route => {
+    const host = new URL(route.request().url()).hostname;
+    return route.fulfill({
+      contentType: 'text/html',
+      body: host === 'venice.ai' ? renderVeniceChatFixture(true) : '<title>Fixture tab</title>',
+    });
+  });
+  const tab = await context.newPage();
+  await tab.goto('https://example.org/');
+  const page = await context.newPage();
+  page.setDefaultTimeout(18000);
+  await page.goto('https://venice.ai/chat/agent/demo');
+  await page.locator('#chat .mcp-main-button').click();
+  const toggle = page.locator('label[for="autonomous-toggle"]');
+  page.once('dialog', dialog => dialog.dismiss());
+  await toggle.click();
+  assert.equal(await page.locator('#autonomous-toggle').isChecked(), false);
+  page.once('dialog', dialog => dialog.accept());
+  await toggle.click();
+  await page.locator('#autonomous-toggle:checked').waitFor({ state: 'attached' });
+  await page.locator('.mcp-close-button').first().click();
+  await page.evaluate(() => {
+    const pre = document.createElement('pre');
+    pre.textContent = [
+      { type: 'function_call_start', name: 'browser_list_tabs', call_id: 1 },
+      { type: 'function_call_end', call_id: 1 },
+      { type: 'function_call_start', name: 'web_search', call_id: 2 },
+      // Invalid by design. Verify the search handler runs without sending a query to Bing.
+      { type: 'parameter', key: 'query', value: 'x'.repeat(501) },
+      { type: 'function_call_end', call_id: 2 },
+    ]
+      .map(l => JSON.stringify(l))
+      .join('\n');
+    document.querySelector('#reply').append(pre);
+  });
+  await page.waitForFunction(() => window.sent.length);
+  const sent = await page.evaluate(() => window.sent);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0][1], /Fixture tab/);
+  assert.match(sent[0][1], /Could not use this search query/);
+  assert.equal(await page.locator('#reply .always-allow-button').count(), 0);
+  assert.equal(await page.locator('#reply .execute-button').first().innerText(), 'Run again');
+  await page.locator('#chat .mcp-main-button').click();
+  await page.locator('label[for="file-results-toggle"]').click();
+  await page.locator('.mcp-close-button').first().click();
+  await page.locator('#chat textarea').fill('');
+  const nextLookup = () =>
+    page.evaluate(text => {
+      const turn = document.createElement('div');
+      turn.dataset.chatTurnAnchor = 'true';
+      turn.innerHTML = '<div><div role="group">Search tools</div><div><pre></pre></div></div>';
+      turn.querySelector('pre').textContent = text;
+      document.querySelector('main').append(turn);
+    }, call);
+  await nextLookup();
+  await page.waitForFunction(() => window.sent.length === 2);
+  const attachment = await page.locator('#chat input[type=file]').evaluate(async field => {
+    const file = field.files[0];
+    return { name: file.name, body: await file.text() };
+  });
+  assert.match(attachment.body, /<function_result call_id="42">/);
+  assert.ok((await page.evaluate(() => window.sent[1][1])).includes(attachment.name));
+  await page.locator('#chat textarea').fill('');
+  const upload = page.locator('#chat input[type=file]');
+  await upload.setInputFiles({ name: 'private.txt', mimeType: 'text/plain', buffer: Buffer.from('draft') });
+  await nextLookup();
+  await page.locator('#chat #mcp-input-chips-host .chip').first().waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => window.sent.length), 2);
+  assert.equal(await upload.evaluate(field => field.files[0].name), 'private.txt');
+  await page.evaluate(() => {
+    history.pushState({}, '', '/chat/agent/another');
+    document.querySelector('#reply').replaceChildren();
+  });
+  await page.locator('#chat .mcp-main-button').click();
+  assert.equal(await page.locator('#autonomous-toggle').isChecked(), false);
 });

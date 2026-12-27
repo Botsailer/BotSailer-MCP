@@ -406,7 +406,7 @@ class McpClient {
     toolName: string,
     args: Record<string, unknown>,
     // userApproved: true only when the user really clicked. expectedLabels: what the card showed, by step.
-    options?: { userApproved?: boolean; expectedLabels?: Record<string, string> },
+    options?: { automation?: string; userApproved?: boolean; expectedLabels?: Record<string, string> },
   ): Promise<any> {
     if (!this.isInitialized) {
       throw new Error('McpClient not initialized');
@@ -470,6 +470,7 @@ class McpClient {
           toolName,
           args,
           adapterName,
+          automation: options?.automation,
           userApproved: options?.userApproved === true,
           expectedLabels: options?.expectedLabels,
         },

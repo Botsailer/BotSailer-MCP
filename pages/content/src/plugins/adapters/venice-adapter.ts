@@ -1,3 +1,4 @@
+import { attachResultsAsFile, autonomousId, onChatNavigation, stopAutonomous } from '../../core/autonomous';
 import { isCurrentTurn, veniceTurn } from '../../core/venice-turn';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -10,7 +11,10 @@ import { MCPPopover } from '../../components/mcpPopover/mcpPopover';
 
 const PROMPT = 'form textarea[name="prompt-textarea"]:not([aria-hidden="true"])';
 const SEND =
-  'button[type="submit"]:not([aria-label*="stop" i]):is([aria-label="Submit chat"], [data-testid="minds-chat-send-button"], [aria-label="Send message"])';
+  'button:is([aria-label="Submit chat" i],[aria-label="Send message" i],[aria-label="Send" i],[data-testid="minds-chat-send-button"]):not([aria-label*="stop" i],[aria-label*="voice" i],[aria-label*="record" i])';
+const STOP = 'button:is([aria-label*="stop" i],[data-testid*="stop" i])';
+const generating = (form: HTMLFormElement) =>
+  Array.from(form.querySelectorAll(STOP)).some(el => el.getClientRects().length);
 
 // MCPPopover already writes changes to the UI store. No second, legacy state to synchronize.
 const toggles = {
@@ -37,7 +41,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     'dom-manipulation',
   ];
   readonly name = 'VeniceAdapter';
-  readonly version = '1.0.1';
+  readonly version = '1.0.2';
   readonly hostnames = VeniceAdapter.hostnames;
   readonly capabilities = VeniceAdapter.capabilities;
 
@@ -45,7 +49,14 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   private mount?: { host: HTMLElement; root: Root };
   private submitting = false;
   private path = '';
-  private batch?: { turn: Element; path: string; items: Map<Element, string>; timer: number; deadline: number };
+  private batch?: {
+    automation?: string;
+    turn: Element;
+    path: string;
+    items: Map<Element, string>;
+    timer: number;
+    deadline: number;
+  };
 
   private cancelBatch(): void {
     if (this.batch) window.clearTimeout(this.batch.timer);
@@ -56,10 +67,12 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   queueToolResult(panel: Element, result: string): void {
     const turn = veniceTurn(panel);
     const { mcpEnabled, preferences } = useUIStore.getState();
-    if (!turn || !mcpEnabled || !preferences.autoInsert || !isCurrentTurn(panel)) return;
-    if (this.batch?.turn !== turn) this.cancelBatch();
+    const automation = autonomousId();
+    if (!turn || !mcpEnabled || (!automation && !preferences.autoInsert) || !isCurrentTurn(panel)) return;
+    if (this.batch?.turn !== turn || this.batch.automation !== automation) this.cancelBatch();
     const batch = (this.batch ??= {
       turn,
+      automation,
       path: location.pathname,
       items: new Map<Element, string>(),
       timer: 0,
@@ -73,7 +86,8 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       const current = useUIStore.getState();
       if (
         !current.mcpEnabled ||
-        !current.preferences.autoInsert ||
+        automation !== autonomousId() ||
+        (!automation && !current.preferences.autoInsert) ||
         batch.path !== location.pathname ||
         !isCurrentTurn(turn) ||
         Date.now() > batch.deadline
@@ -88,8 +102,9 @@ export class VeniceAdapter extends BaseAdapterPlugin {
         !!turn.querySelector('.function-loading,.exec-running') ||
         !!(window as any).__mcpExecPending ||
         panels.some(p => !batch.items.has(p)) ||
-        !input.form?.querySelector(SEND) ||
-        input.form.querySelector('button[aria-label*="stop" i]');
+        // An empty Venice prompt can show Voice instead of Send.
+        !input.form ||
+        generating(input.form);
       if (busy) {
         batch.timer = window.setTimeout(complete, 250);
         return;
@@ -100,10 +115,32 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       }
       const results = panels.map(p => batch.items.get(p)!);
       this.cancelBatch();
+      if (attachResultsAsFile() && !input.value && !inputChips.hasPending() && this.canSendResults(input)) {
+        const file = new File([results.join('\n\n')], 'BotSailer-' + Date.now() + '.txt', { type: 'text/plain' });
+        if (await this.attachFile(file)) {
+          if (
+            this.findPromptTextarea() !== input ||
+            input.value ||
+            !isCurrentTurn(turn) ||
+            autonomousId() !== automation ||
+            !attachResultsAsFile() ||
+            inputChips.hasPending()
+          )
+            return;
+          const note = 'Continue with the tool results attached in ' + file.name + '.';
+          if (await this.insertText(note, { raw: true, targetElement: input })) {
+            await this.submitForm(
+              { formElement: input.form! },
+              { results, turn, automation, attachment: { file, note } },
+            );
+          }
+          return;
+        }
+      }
       for (const text of results) {
         if (!inputChips.tryCapture(this, text, { source: 'tool-result' })) return;
       }
-      if (!current.preferences.autoSubmit) return;
+      if (!automation && !current.preferences.autoSubmit) return;
       const delay = current.preferences.autoSubmitDelay * 1000;
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
       if (
@@ -112,24 +149,26 @@ export class VeniceAdapter extends BaseAdapterPlugin {
         batch.path !== location.pathname ||
         this.findPromptTextarea() !== input ||
         input.value ||
+        automation !== autonomousId() ||
         !this.canSendResults(input) ||
         !inputChips.matchesResults(this, results)
       )
         return;
-      await this.submitForm({ formElement: input.form! }, results);
+      await this.submitForm({ formElement: input.form! }, { results, turn, automation });
     };
     batch.timer = window.setTimeout(complete, 650 + preferences.autoInsertDelay * 1000);
   }
 
-  private canSendResults(input: HTMLTextAreaElement): boolean {
+  private canSendResults(input: HTMLTextAreaElement, ownFile?: File): boolean {
     const { mcpEnabled, preferences } = useUIStore.getState();
     return (
       mcpEnabled &&
-      preferences.autoSubmit &&
-      preferences.autoInsert &&
+      (!!autonomousId() || (preferences.autoSubmit && preferences.autoInsert)) &&
       !!input.form &&
-      !input.form.querySelector('button[aria-label*="stop" i]') &&
-      !Array.from(input.form.querySelectorAll<HTMLInputElement>('input[type=file]')).some(field => field.files?.length)
+      !generating(input.form) &&
+      !Array.from(input.form.querySelectorAll<HTMLInputElement>('input[type=file]')).some(field =>
+        Array.from(field.files ?? []).some(file => file !== ownFile),
+      )
     );
   }
 
@@ -167,7 +206,10 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     return input.value === value;
   }
 
-  async submitForm(options?: { formElement?: HTMLFormElement }, automaticResults?: string[]): Promise<boolean> {
+  async submitForm(
+    options?: { formElement?: HTMLFormElement },
+    automatic?: { results: string[]; turn: Element; automation?: string; attachment?: { file: File; note: string } },
+  ): Promise<boolean> {
     const input = this.findPromptTextarea();
     const form = input?.form;
     if (!input || !form || this.submitting || (options?.formElement && options.formElement !== form)) return false;
@@ -175,23 +217,51 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     this.submitting = true;
     try {
       await inputChips.flushBeforeSubmit(this);
-      // A rerender may have changed the chat or replaced Send with Stop.
-      if (location.pathname !== path || this.findPromptTextarea() !== input || !input.value.trim()) return false;
-      if (automaticResults) {
-        // Never submit a draft edited during React's asynchronous update.
-        const expected = automaticResults.join('\n\n').replace(/\r\n?/g, '\n');
-        if (!this.canSendResults(input) || input.value.trim() !== '---\n' + expected.trim()) return false;
-      }
-      const button = form.querySelector<HTMLButtonElement>(SEND);
-      if (
-        !button ||
-        button.disabled ||
-        button.getAttribute('aria-disabled') === 'true' ||
-        !button.getClientRects().length
-      )
-        return false;
-      button.click();
-      return true;
+      const attachment = automatic?.attachment;
+      if (attachment) await new Promise(resolve => setTimeout(resolve, 400));
+      const expected =
+        attachment?.note ?? (automatic && '---\n' + automatic.results.join('\n\n').replace(/\r\n?/g, '\n').trim());
+      // React mounts and enables Send asynchronously after receiving the prompt.
+      const deadline = Date.now() + (attachment ? 15000 : 5000);
+      do {
+        if (
+          location.pathname !== path ||
+          this.findPromptTextarea() !== input ||
+          input.form !== form ||
+          !input.value.trim() ||
+          generating(form)
+        )
+          return false;
+        if (
+          automatic &&
+          (this.batch ||
+            !isCurrentTurn(automatic.turn) ||
+            autonomousId() !== automatic.automation ||
+            inputChips.hasPending() ||
+            (attachment && !attachResultsAsFile()) ||
+            !this.canSendResults(input, attachment?.file) ||
+            input.value.trim() !== expected)
+        )
+          return false;
+        const button = Array.from(form.querySelectorAll<HTMLButtonElement>(SEND)).find(
+          el => !el.disabled && el.getAttribute('aria-disabled') !== 'true' && el.getClientRects().length,
+        );
+        // Venice may clear the native input while showing an uploaded file chip.
+        const attached =
+          !attachment ||
+          Array.from(form.querySelectorAll<HTMLInputElement>('input[type=file]')).some(
+            field => field.files?.[0] === attachment.file,
+          ) ||
+          Array.from(form.querySelectorAll('*')).some(
+            el => !el.contains(input) && el.textContent?.trim() === attachment.file.name,
+          );
+        if (button && attached && !form.querySelector('[aria-busy="true"], [role="progressbar"]')) {
+          button.click();
+          return true;
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < deadline);
+      return false;
     } finally {
       this.submitting = false;
     }
@@ -222,6 +292,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   private syncComposerPopover(): void {
     if (this.path !== location.pathname) {
       this.cancelBatch();
+      onChatNavigation(this.path);
       this.path = location.pathname;
       inputChips.teardown();
     }
@@ -230,9 +301,8 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     const form = this.findPromptTextarea()?.form;
     if (!form) return;
     const actions = form.querySelector('[data-testid="minds-chat-input-actions"]');
-    const send = form.querySelector(SEND);
-    const row = actions ?? send?.parentElement;
-    if (!row) return;
+    const send = form.querySelector(SEND) ?? form.querySelector('button[aria-label*="voice" i]');
+    const row = actions ?? send?.parentElement ?? form;
     const host = document.createElement('div');
     host.dataset.veniceMcp = '';
     host.style.cssText = 'display:flex;align-items:center;flex-shrink:0;margin-inline:4px';
@@ -249,6 +319,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   }
 
   async deactivate(): Promise<void> {
+    stopAutonomous();
     this.cancelBatch();
     this.observer?.disconnect();
     this.observer = undefined;

@@ -288,7 +288,7 @@ const OptionsInner = ({ advanced }: { advanced: boolean }) => {
                   Off: your AI can act without you. A web page can contain text that tries to steer your AI.
                 </span>
               ) : (
-                'Nothing is clicked, typed or closed until you click Allow.'
+                'Ask before acting unless you enable Autonomous for a Venice chat.'
               )
             }
             checked={settings.askBeforeActing !== false}

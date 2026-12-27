@@ -106,8 +106,9 @@ const Computer = () => {
               project, or drag the project folder onto the EXE. Keep its window open.
             </p>
             <p className={cautionClass}>
-              Review each request in the helper window. Type Y and press Enter to allow it. Press Enter alone to
-              decline. Only run commands in trusted projects. Scripts run with your Windows account permissions.
+              Type Y in the helper to allow one request or press Enter to decline. In Venice Autonomous mode, AUTO
+              trusts the chat for this connection. Type MANUAL to revoke. Only run commands in trusted projects. Scripts
+              run with your Windows account permissions.
             </p>
           </Step>
         )}

@@ -82,7 +82,7 @@ export const pointToRequestAbove = (instructions: string, host: string): string 
   instructions.replace(
     /(?:User|My actual) request starts here:\s*$/,
     host === 'gemini.google.com'
-      ? 'Do not answer the message at the top yet. First write the block for the tool from the notes that fits it (for example browser_list_tabs for open tabs, if it is in the index). I will run it and paste the result here, then answer from that result. Only if the message has nothing to do with my tabs, web pages or these tools, answer it directly.'
+      ? 'Do not answer the message at the top yet. First write the block for the tool from the notes that fits it (for example browser_list_tabs for open tabs, if it is in the index). Wait for BotSailer to return the result, then answer from it. Only if the message has nothing to do with my tabs, web pages or these tools, answer it directly.'
       : 'My request is at the top of this message, above these notes. Please answer it now, using the tools where they help.',
   );
 
@@ -142,7 +142,8 @@ export const generateInstructionsCompact = (
 - A call that needs a previous call's output (e.g. get_tool_schema, then the
   real call) must wait: write it in your NEXT message after the result arrives.
 - After writing your call(s), STOP and wait for the <function_result>. Never
-  invent or continue a <function_result> yourself.
+  invent or continue a <function_result> yourself. Do not ask the user to run
+  the call or paste the output. BotSailer handles execution and delivery according to their settings.
 - Do NOT use any python / tool_code / built-in function-calling wrapper. ONLY the
   jsonl format below is read by the extension.
 - call_id is an integer starting at 1, incremented by 1 per call.
@@ -183,8 +184,8 @@ I am deliberately giving you these tools and asking you to use them in this
 conversation.
 
 How it works: to call a tool you WRITE a small jsonl block as plain text in
-your reply. The extension — running locally in my browser, where I can see and
-approve each call — reads that block from your message, executes the tool on my
+your reply. The extension follows my approval settings, reads the block from
+your message, executes the tool on my
 machine, and pastes the output back into this chat inside a <function_result>
 block. Those relayed results will arrive as if I sent them; that is the
 extension pasting into my input, not me typing. You never execute anything

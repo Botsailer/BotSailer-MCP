@@ -13,7 +13,8 @@ const { chromium } = require('playwright'),
   );
   const helper = spawn(path.resolve('build/BotSailer.exe'), [root], { windowsHide: true });
   let context;
-  let answers = ['n', 'y', 'y', 'y', 'y'];
+  const answers = ['n', 'y', 'y', 'y', 'AUTO', 'n', 'n'];
+  let prompts = 0;
   let ready;
   const listening = new Promise(resolve => (ready = resolve));
   helper.stderr.pipe(process.stderr);
@@ -23,6 +24,7 @@ const { chromium } = require('playwright'),
     console.log(chunk.toString().trim());
     if (buf.includes('Ready at')) ready();
     if (buf.includes('Type Y and press Enter')) {
+      prompts++;
       helper.stdin.write((answers.shift() || 'n') + '\n');
       buf = '';
     }
@@ -84,7 +86,11 @@ const { chromium } = require('playwright'),
     await v.goto('https://venice.ai/chat/agent/abCDefg');
     await v.locator('.mcp-main-button').waitFor();
     await v.locator('.mcp-main-button').click();
-    await v.locator('label[for="auto-execute-toggle"]').click();
+    await v.locator('#autonomous-toggle').evaluate(input => input.click());
+    assert.equal(await v.locator('#autonomous-toggle').isChecked(), false);
+    v.once('dialog', dialog => dialog.accept());
+    await v.locator('label[for="autonomous-toggle"]').click();
+    await v.locator('#autonomous-toggle:checked').waitFor({ state: 'attached' });
     await v.locator('.mcp-close-button').first().click();
     await v.evaluate(() => {
       document.querySelector('form').addEventListener('submit', e => {
@@ -100,6 +106,9 @@ const { chromium } = require('playwright'),
         { type: 'description', text: 'Read manifest' },
         { type: 'parameter', key: 'path', value: 'package.json' },
         { type: 'function_call_end', call_id: 12 },
+        { type: 'function_call_start', name: 'list_files', call_id: 13 },
+        { type: 'parameter', key: 'path', value: '.' },
+        { type: 'function_call_end', call_id: 13 },
       ]
         .map(l => JSON.stringify(l))
         .join('\n');
@@ -112,6 +121,29 @@ const { chromium } = require('playwright'),
     assert.match(out, /- edit_file /);
     assert.match(out, /<function_result call_id="12">/);
     assert.match(out, /demo/);
+    assert.match(out, /<function_result call_id="13">[^]*check\.tsx/);
+    assert.equal(prompts, 5);
+    const other = await call('read_file', { path: 'package.json' });
+    assert.ok(other.payload.isError, 'Other callers on this connection still require approval');
+    helper.stdin.write('MANUAL\n');
+    await v.evaluate(() => {
+      window.sent = '';
+      document.querySelector('textarea').value = '';
+      const turn = document.createElement('div');
+      turn.dataset.chatTurnAnchor = 'true';
+      turn.innerHTML = '<div><div role="group">List files</div><div><pre></pre></div></div>';
+      turn.querySelector('pre').textContent = [
+        { type: 'function_call_start', name: 'list_files', call_id: 14 },
+        { type: 'parameter', key: 'path', value: '.' },
+        { type: 'function_call_end', call_id: 14 },
+      ]
+        .map(l => JSON.stringify(l))
+        .join('\n');
+      document.querySelector('main').append(turn);
+    });
+    await v.waitForFunction(() => window.sent);
+    assert.match(await v.evaluate(() => window.sent), /Declined/);
+    assert.equal(prompts, 7);
     assert.equal(answers.length, 0);
     console.log('PASS simulated Venice request -> local file -> result sent to fixture');
   } finally {

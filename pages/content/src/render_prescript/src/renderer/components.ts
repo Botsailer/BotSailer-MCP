@@ -303,6 +303,13 @@ export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): v
  * @param blockDiv Function block div container
  * @param rawContent Raw XML content containing the function call
  */
+// Only the isolated scheduler can supply a chat grant. DOM clicks never carry one.
+const automaticCalls = new WeakMap<HTMLButtonElement, (automation: string) => void>();
+export function executeAutomatically(button: HTMLButtonElement, automation?: string) {
+  if (automation) automaticCalls.get(button)?.(automation);
+  else button.click();
+}
+
 export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): void => {
   // Check for existing execute button to avoid duplicates
   if (blockDiv.querySelector('.execute-button')) {
@@ -412,7 +419,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
   let shownLabels: (() => Record<string, string> | undefined) | undefined;
 
   // userApproved is true only for a real click; auto-run uses element.click(), which is not one.
-  const runCall = async (userApproved: boolean) => {
+  const runCall = async (userApproved: boolean, automation?: string) => {
     const requestPath = location.pathname;
     // Batch button state changes
     executeButton.disabled = true;
@@ -420,6 +427,10 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
 
     const fnBlock = blockDiv.closest('.function-block') as HTMLElement | null;
     const setStatus = (s: 'running' | 'success' | 'error') => {
+      if (s === 'success' && location.hostname === 'venice.ai') {
+        buttonText.textContent = 'Run again';
+        blockDiv.querySelector('.always-allow-button')?.remove();
+      }
       if (!fnBlock) return;
       fnBlock.classList.remove('exec-running', 'exec-success', 'exec-error');
       fnBlock.classList.add(`exec-${s}`);
@@ -487,7 +498,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
       try {
         const expectedLabels = userApproved ? shownLabels?.() : undefined;
         forgetLabels(functionName, parameters);
-        const result = await mcpClient.callTool(functionName, parameters, { userApproved, expectedLabels });
+        const result = await mcpClient.callTool(functionName, parameters, { userApproved, expectedLabels, automation });
         if (location.hostname === 'venice.ai' && location.pathname !== requestPath) return;
         rememberLabels(functionName, parameters, result);
         if (isBrowserToolName(functionName) && !browserFailed(functionName, result)) onboardingStep('first_result');
@@ -545,6 +556,10 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
       displayResult(resultsPanel, loadingIndicator, false, `Unexpected error: ${errorMessage}`, performance.now() - t0);
     }
   };
+
+  automaticCalls.set(executeButton, automation => {
+    if (!executeButton.disabled) void runCall(false, automation);
+  });
 
   executeButton.onclick = e => {
     // An untrusted click on an act tool while asking is on does nothing.

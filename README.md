@@ -1,6 +1,6 @@
 # BotSailer
 
-**1.0.1** · **botsailer** · 27 December 2026 · [MIT](LICENSE)
+**1.0.2** · **botsailer** · 27 December 2026 · [MIT](LICENSE)
 
 BotSailer lets you search the web, inspect a project, preview a change and run a build from an AI chat. It works with [Venice Agent](https://venice.ai/chat/agent), [Venice Classic](https://venice.ai/chat/text), [DeepSeek](https://chat.deepseek.com/) and [other supported chats](chrome-extension/manifest.ts).
 
@@ -32,7 +32,18 @@ The unsigned Windows helper includes Node and TypeScript 5.9.3. It starts a loca
 
 Open **Tools → Auto mode** beside the Venice message field. This one switch enables running eligible tools, adding results and sending them back to the model. Turn it off to run, insert and send manually. Your selection persists for the site. Enable it only in chats and with MCP servers you trust. Tool output can contain private data.
 
-BotSailer waits for the assistant to finish and sends all the results from a turn together. If you type a draft, attach a file, switch chats or leave a request awaiting approval, it pauses automatic sending. Bing searches still require **Allow**. Desktop requests still need confirmation in the Windows console, and browser actions follow your permission settings.
+Regular Auto mode asks for each Bing search and follows your browser action preferences. The Windows helper asks before file and command operations. **Done** means the tool finished. **Run again** repeats it.
+
+### Hands-free mode
+
+1. Update both the extension and the EXE. Reload the extension, refresh Venice and open a trusted chat.
+2. In **Tools**, enable **Autonomous** and confirm. This temporarily enables automatic execution and delivery for new calls in this chat, including Bing searches and permitted browser actions. Browser permissions, disabled tools, blocked sites and desktop command limits still apply.
+3. On the first local operation, check the project, extension ID and request in the EXE. Within 22 seconds type **AUTO** and press **Enter** to allow subsequent local operations for this chat on this connection. **Y** approves only the current request. The old EXE only accepts **Y**.
+4. BotSailer attaches all results for the turn as text and sends them together. Enable **Send as file** to use a single text attachment where the Venice upload field is available. It waits for Send to appear even if the empty prompt shows Voice. A draft, other file, unfinished call or missing Send button can pause delivery.
+
+**Only use Autonomous with trusted content.** Instructions embedded in a page or tool output could cause unwanted actions. The model can see results and act on permitted tabs. Desktop approval covers reads, edits, deletion and allowed commands, including scripts that run with your Windows account permissions.
+
+Type **MANUAL** in the helper to restore desktop prompts for future calls. Press **Ctrl+C** to stop the helper. A new connection needs fresh approval. Turn off **Autonomous**, switch chats or reload Venice to return to your previous browser settings. If regular Auto mode was on before, turn that off too for manual control.
 
 If you started the EXE after opening the chat, ask “Use tool_lookup with query * to refresh the list of connected tools.” This checks the current connection and lists enabled tools without starting a new chat.
 
@@ -54,7 +65,7 @@ The chat adapter adds tool instructions to the conversation and detects structur
 
 ## Web search
 
-`web_search` accepts `query` and an optional `limit` from 1 to 10 (default 5). Each search requires a click on the card, even with automatic execution enabled. The extension sends the query to Bing in a new background tab using the browser language and region when available. It extracts ranked titles, URLs and snippets and leaves the results open. No API key is required. Search quality varies. Consent screens, challenges, redirects or changes in page layout can prevent extraction. Never include secrets in a search query. Verify sources before acting on them.
+`web_search` accepts `query` and an optional `limit` from 1 to 10 (default 5). Each search requires a click on the card unless you enabled Autonomous in this Venice chat. The extension sends the query to Bing in a new background tab using the browser language and region when available. It extracts ranked titles, URLs and snippets and leaves the results open. No API key is required. Search quality varies. Consent screens, challenges, redirects or changes in page layout can prevent extraction. Never include secrets in a search query. Verify sources before acting on them.
 
 Browser tools can also list permitted tabs, read text or a selection, inspect controls and wait for page changes. Optional tab control adds open, navigate, focus, close and interact actions. Additional sites require permission.
 

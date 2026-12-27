@@ -49,7 +49,22 @@ const formatApprovalValue = value =>
     ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
   );
 
-function requestDesktopApproval(name, args, origin, signal) {
+// The extension shares one MCP connection across tabs. Require both the live
+// connection and the isolated chat's per-activation identifier for hands-free calls.
+let grant;
+terminal.on('line', line => {
+  if (line.trim().toUpperCase() === 'MANUAL') {
+    grant = undefined;
+    console.log('Manual approval restored for future requests.');
+  }
+});
+
+function requestDesktopApproval(name, args, origin, signal, session, automation) {
+  if (signal.aborted) return false;
+  if (automation && grant?.session === session && grant.automation === automation) {
+    console.log('Autonomous request', name, 'from', origin);
+    return true;
+  }
   console.log('\n--------------------------------------------------');
   console.log('Request from', origin);
   console.log('Operation', name);
@@ -67,12 +82,24 @@ function requestDesktopApproval(name, args, origin, signal) {
       console.log(value ? 'Approved.' : 'Declined.');
       resolve(value);
     };
-    const answer = line => finish(line.trim().toLowerCase() === 'y');
+    const answer = line => {
+      const choice = line.trim().toUpperCase();
+      if (choice === 'AUTO' && automation && !signal.aborted) {
+        grant = { session, automation };
+        console.log('Autonomous access enabled for this chat and connection. Type MANUAL to revoke.');
+        finish(true);
+      } else finish(choice === 'Y');
+    };
     const deny = () => finish(false);
     const timeout = setTimeout(deny, 22000);
     terminal.once('line', answer);
     terminal.once('close', deny);
     signal.addEventListener('abort', deny, { once: true });
+    if (automation) {
+      console.log('AUTO + Enter trusts this chat on this connection for ALL enabled tools.');
+      console.log('This allows file reads, edits, deletion and scripts with your Windows permissions.');
+      console.log('Output may be shared with the AI. Type MANUAL to revoke or Ctrl+C to quit.');
+    }
     console.log('Type Y and press Enter within 22 seconds to allow. Enter alone declines.');
   });
 }

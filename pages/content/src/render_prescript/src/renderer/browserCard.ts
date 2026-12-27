@@ -42,8 +42,11 @@ export const shouldAutoRun = (o: {
   autoRunReads: boolean;
   askBeforeActing: boolean;
   inUserMessage: boolean;
+  autonomous?: boolean;
 }): boolean => {
-  if (o.inUserMessage || o.name === 'web_search') return false;
+  if (o.inUserMessage) return false;
+  if (o.autonomous) return true;
+  if (o.name === 'web_search') return false;
   const auto = o.autoExecute === true;
   if (isActTool(o.name)) return auto && o.askBeforeActing === false;
   if (isBrowserToolName(o.name)) return auto || o.autoRunReads === true;

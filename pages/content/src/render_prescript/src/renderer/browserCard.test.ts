@@ -121,6 +121,7 @@ test('steps use the latest snapshot labels', () => {
 });
 
 const base = {
+  autonomous: false,
   autoExecute: false,
   autoDiscovery: false,
   autoRunReads: false,
@@ -141,6 +142,10 @@ test('auto-run rules', () => {
   assert.equal(run('tool_lookup', { autoDiscovery: true }), true);
   assert.equal(run('fs.read', { autoRunReads: true }), false);
   assert.equal(run('fs.read', { autoExecute: true }), true);
+  for (const name of ['web_search', 'browser_close_tab', 'read_file']) {
+    assert.equal(run(name, { autonomous: true }), true);
+    assert.equal(run(name, { autonomous: true, inUserMessage: true }), false);
+  }
 });
 
 test('only a real click approves acting', () => {
@@ -184,7 +189,7 @@ test('failures and error words', () => {
   );
 });
 
-test('network searches display the query and always require an explicit click', () => {
+test('network searches display the query and require a click in regular Auto mode', () => {
   assert.deepEqual(describeBrowserCall('web_search', { query: 'TSX guide' }, page).lines, ['Send to Bing: TSX guide']);
   assert.equal(
     shouldAutoRun({
