@@ -1,0 +1,12 @@
+{
+  "name": "@botsailer/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "author": "botsailer",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7",
+    "typescript": "5.9.3"
+  }
+}
