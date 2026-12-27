@@ -14,8 +14,8 @@
   "devDependencies": {
     "@extension/tsconfig": "workspace:*",
     "@inquirer/prompts": "^7.10.1",
-    "fflate": "^0.8.3",
-    "tsx": "^4.23.15"
+    "fflate": "^0.8.4",
+    "tsx": "^4.23.16"
   },
   "author": "botsailer"
 }
