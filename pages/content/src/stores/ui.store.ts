@@ -59,9 +59,9 @@ export const initialUserPreferences: UserPreferences = {
   promptMode: 'compact', // Default to the token-efficient compact generator
   autoDiscovery: true, // Auto-run discovery meta-tools even when autoExecute is off
   autoInsertInstructions: true, // Insert the instructions into a new chat's empty input
-  autoInsertDelay: 2, // Default delay in seconds
-  autoExecuteDelay: 2, // Default delay in seconds
-  autoSubmitDelay: 2, // Default delay in seconds
+  autoInsertDelay: 0,
+  autoExecuteDelay: 0,
+  autoSubmitDelay: 0,
 };
 
 const initialState: Omit<

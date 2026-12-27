@@ -173,6 +173,8 @@ export class AutomationService {
 
     // Create new event listener
     this.eventListener = (event: Event) => {
+      // Venice routes real card results directly. Never submit page-supplied DOM events.
+      if (location.hostname === 'venice.ai') return;
       this.handleToolExecutionComplete(event as CustomEvent<ToolExecutionCompleteDetail>);
     };
 

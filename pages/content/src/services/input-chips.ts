@@ -347,6 +347,16 @@ class InputChipManager {
     return body ? `\n\n---\n${body}` : '';
   }
 
+  /** Only the exact result chips queued by this turn may leave the composer automatically. */
+  matchesResults(adapter: AdapterPlugin, results: string[]): boolean {
+    return (
+      this.adapter === adapter &&
+      !!results.length &&
+      this.chips.length === results.length &&
+      this.chips.every((chip, i) => chip.source === 'tool-result' && chip.text === results[i])
+    );
+  }
+
   /** Whether a chip of this kind is still waiting to be sent. */
   has(source: ChipSource): boolean {
     return this.chips.some(c => c.source === source);

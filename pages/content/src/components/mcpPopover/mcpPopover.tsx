@@ -880,7 +880,7 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     logger.debug(`Auto Insert toggle changed to: ${checked}`);
 
     // Update user preferences store
-    updatePreferences({ autoInsert: checked });
+    updatePreferences(checked ? { autoInsert: true } : { autoInsert: false, autoSubmit: false, autoExecute: false });
 
     // Also update legacy toggle state manager for compatibility
     toggleStateManager.setAutoInsert(checked);
@@ -894,7 +894,7 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     logger.debug(`Auto Submit toggle changed to: ${checked}`);
 
     // Update user preferences store
-    updatePreferences({ autoSubmit: checked });
+    updatePreferences(checked ? { autoSubmit: true } : { autoSubmit: false, autoExecute: false });
 
     // Also update legacy toggle state manager for compatibility
     toggleStateManager.setAutoSubmit(checked);
@@ -908,7 +908,7 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     logger.debug(`Auto Execute toggle changed to: ${checked}`);
 
     // Update user preferences store
-    updatePreferences({ autoExecute: checked });
+    updatePreferences({ autoExecute: checked, autoInsert: checked, autoSubmit: checked, autoDiscovery: checked });
 
     // Also update legacy toggle state manager for compatibility
     toggleStateManager.setAutoExecute(checked);
@@ -1459,13 +1459,13 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
             />
             <ToggleItem
               id="auto-execute-toggle"
-              label="Run without asking"
-              checked={state.autoExecute}
+              label="Auto mode"
+              checked={state.autoExecute && state.autoInsert && state.autoSubmit}
               disabled={autoExecuteDisabled}
               onChange={handleAutoExecute}
             />
             <div style={{ fontSize: 11, lineHeight: 1.4, color: theme.secondaryText }}>
-              Clicking and typing still ask.
+              Auto mode runs tools and sends results. Search, desktop approvals and browser permissions still apply.
             </div>
             <button
               className="mcp-instruction-btn"

@@ -74,7 +74,7 @@ const { chromium } = require('playwright'),
     console.log('PASS: extension -> packaged app -> deny, read, npm run build -> results');
     await p.getByText('Open BotSailer.exe', { exact: true }).waitFor({ timeout: 4000 });
     const v = await context.newPage({ viewport: { width: 1920, height: 1080 } });
-    v.setDefaultTimeout(11000);
+    v.setDefaultTimeout(20000);
     await v.route('https://venice.ai/**', route =>
       route.fulfill({
         contentType: 'text/html',
@@ -83,6 +83,9 @@ const { chromium } = require('playwright'),
     );
     await v.goto('https://venice.ai/chat/agent/abCDefg');
     await v.locator('.mcp-main-button').waitFor();
+    await v.locator('.mcp-main-button').click();
+    await v.locator('label[for="auto-execute-toggle"]').click();
+    await v.locator('.mcp-close-button').first().click();
     await v.evaluate(() => {
       document.querySelector('form').addEventListener('submit', e => {
         e.preventDefault();
@@ -90,6 +93,9 @@ const { chromium } = require('playwright'),
       });
       const pre = document.createElement('pre');
       pre.textContent = [
+        { type: 'function_call_start', name: 'tool_lookup', call_id: 11 },
+        { type: 'parameter', key: 'query', value: '*' },
+        { type: 'function_call_end', call_id: 11 },
         { type: 'function_call_start', name: 'read_file', call_id: 12 },
         { type: 'description', text: 'Read manifest' },
         { type: 'parameter', key: 'path', value: 'package.json' },
@@ -99,14 +105,14 @@ const { chromium } = require('playwright'),
         .join('\n');
       document.getElementById('reply').append(pre);
     });
-    await v.locator('.execute-button').click();
-    await v.locator('.insert-result-button').first().click();
-    await v.locator('#mcp-input-chips-host .chip').waitFor();
-    await v.locator('textarea').press('Enter');
     await v.waitForFunction(() => window.sent);
     const out = await v.evaluate(() => window.sent);
     console.log(out.slice(-260));
+    assert.match(out, /Computer connected/);
+    assert.match(out, /- edit_file /);
+    assert.match(out, /<function_result call_id="12">/);
     assert.match(out, /demo/);
+    assert.equal(answers.length, 0);
     console.log('PASS simulated Venice request -> local file -> result sent to fixture');
   } finally {
     if (context) await context.close();

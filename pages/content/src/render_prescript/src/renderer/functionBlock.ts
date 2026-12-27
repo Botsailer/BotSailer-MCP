@@ -1,3 +1,6 @@
+import { scopeSignature, isCurrentTurn } from '../../../core/venice-turn';
+import { useUIStore } from '../../../stores/ui.store';
+import { useToolStore } from '../../../stores/tool.store';
 import { CONFIG } from '../core/config';
 import { containsFunctionCalls, extractLanguageTag } from '../parser/index';
 import { safelySetContent } from '../utils/index';
@@ -34,15 +37,19 @@ const USER_MESSAGE_SELECTOR = [
 ].join(', ');
 const isInUserMessage = (el: Element): boolean => !!el.closest(USER_MESSAGE_SELECTOR);
 
-// `autoDiscovery` is exposed on __mcpAutomationState by automation.service.ts.
-const mayAutoRun = (name: string, block: Element): boolean =>
-  shouldAutoRun({
+const mayAutoRun = (name: string, block: Element): boolean => {
+  const { preferences, mcpEnabled } = useUIStore.getState();
+  if (!mcpEnabled || !isCurrentTurn(block)) return false;
+  if (name !== 'tool_lookup' && name !== 'get_tool_schema' && !useToolStore.getState().isToolEnabled(name))
+    return false;
+  return shouldAutoRun({
     name,
-    autoExecute: getAutomationState().autoExecute,
-    autoDiscovery: (window as any).__mcpAutomationState?.autoDiscovery === true,
+    autoExecute: preferences.autoExecute,
+    autoDiscovery: preferences.autoDiscovery,
     ...cardSettings,
     inUserMessage: isInUserMessage(block),
   });
+};
 
 // Grok on X renders each code line as <span class="block"> with no newline characters, so textContent
 // glues the JSONL lines together and line-based name/call-id parsing fails. Rebuild the line breaks.
@@ -140,27 +147,6 @@ const activeTimeouts = new Map<string, number>();
 
 // RAF scheduling
 let rafScheduled = false;
-
-// Utility function to get automation state
-function getAutomationState() {
-  // First try the new store-based state (exposed by automation service)
-  const automationState = (window as any).__mcpAutomationState;
-  if (automationState) {
-    return {
-      autoInsert: automationState.autoInsert || false,
-      autoSubmit: automationState.autoSubmit || false,
-      autoExecute: automationState.autoExecute || false,
-    };
-  }
-
-  // Fallback to legacy toggle state
-  const legacyState = (window as any).toggleState;
-  return {
-    autoInsert: legacyState?.autoInsert === true,
-    autoSubmit: legacyState?.autoSubmit === true,
-    autoExecute: legacyState?.autoExecute === true,
-  };
-}
 
 // Common style configurations
 const STREAMING_STYLES = {
@@ -1133,7 +1119,7 @@ const AutoExecutionUtils = {
       logger.debug(`Auto-execute attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS} for block ${blockId}`);
 
       // Get auto execute delay from window state
-      const automationState = (window as any).__mcpAutomationState;
+      const automationState = useUIStore.getState().preferences;
       const autoExecuteDelay = (automationState?.autoExecuteDelay || 0) * 1000; // Convert to milliseconds
 
       logger.debug(`Using delay of ${autoExecuteDelay}ms for block ${blockId}`);
@@ -1178,6 +1164,13 @@ const AutoExecutionUtils = {
             execChain = execChain
               .then(async () => {
                 try {
+                  const source = blockToSettle._mcpSource;
+                  if (
+                    !source?.isConnected ||
+                    !mayAutoRun(functionDetails.functionName, source) ||
+                    blockToSettle.matches('.exec-running,.exec-success,.exec-error')
+                  )
+                    return;
                   telemetry('auto_execute');
                   blockToSettle.querySelector<HTMLButtonElement>('.execute-button')?.click();
                   // A card that is waiting for a real click did not start: don't hold up the queue.
@@ -1418,7 +1411,7 @@ const renderCard = (
 
   let contentSignature: string | null = null;
   if (isComplete && completeParameters) {
-    contentSignature = generateContentSignature(functionName, completeParameters);
+    contentSignature = scopeSignature(generateContentSignature(functionName, completeParameters), block);
   }
 
   if (isNewRender) {
@@ -1810,7 +1803,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
 
   let contentSignature: string | null = null;
   if (functionInfo.isComplete && completeParameters) {
-    contentSignature = generateContentSignature(functionName, completeParameters);
+    contentSignature = scopeSignature(generateContentSignature(functionName, completeParameters), block);
   }
 
   // Replace original element on new render

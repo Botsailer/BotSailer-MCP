@@ -156,7 +156,7 @@ DISCOVERY (progressive — do this instead of guessing arguments)
 - get_tool_schema: fetch the exact input schema for one or more tools BEFORE
   calling them if you are unsure of parameter names/types.
 - tool_lookup: search the index by keyword when you don't know a tool's name.
-These two run instantly and locally; use them freely.
+Use tool_lookup with query "*" to refresh the list when asked what is connected or when tools change. Newly listed tools are available in this chat.
 
 ${readExample}Example — search when you don't know the name:
 \`\`\`jsonl
@@ -166,7 +166,7 @@ ${readExample}Example — search when you don't know the name:
 \`\`\`
 
 RULES
-1. Only call tools listed in the index (plus get_tool_schema / tool_lookup).
+1. Only call tools listed in the initial or refreshed index (plus get_tool_schema / tool_lookup).
 2. Include every required parameter; use a value the user gave verbatim.
 3. If required info is missing, ask the user instead of calling.
 4. If a call returns an error with an "Expected input_schema", fix your

@@ -1,6 +1,6 @@
 # BotSailer
 
-**1.0.0** · **botsailer** · 27 December 2026 · [MIT](LICENSE)
+**1.0.1** · **botsailer** · 27 December 2026 · [MIT](LICENSE)
 
 BotSailer lets you search the web, inspect a project, preview a change and run a build from an AI chat. It works with [Venice Agent](https://venice.ai/chat/agent), [Venice Classic](https://venice.ai/chat/text), [DeepSeek](https://chat.deepseek.com/) and [other supported chats](chrome-extension/manifest.ts).
 
@@ -27,6 +27,14 @@ To select the project directly in PowerShell or CMD, run the following from the 
 ```
 
 The unsigned Windows helper includes Node and TypeScript 5.9.3. It starts a local MCP server at `http://localhost:3006/sse`. Press **Ctrl+C** to stop it.
+
+## Automatic conversations in Venice
+
+Open **Tools → Auto mode** beside the Venice message field. This one switch enables running eligible tools, adding results and sending them back to the model. Turn it off to run, insert and send manually. Your selection persists for the site. Enable it only in chats and with MCP servers you trust. Tool output can contain private data.
+
+BotSailer waits for the assistant to finish and sends all the results from a turn together. If you type a draft, attach a file, switch chats or leave a request awaiting approval, it pauses automatic sending. Bing searches still require **Allow**. Desktop requests still need confirmation in the Windows console, and browser actions follow your permission settings.
+
+If you started the EXE after opening the chat, ask “Use tool_lookup with query * to refresh the list of connected tools.” This checks the current connection and lists enabled tools without starting a new chat.
 
 ## Try it in chat
 
@@ -124,7 +132,7 @@ For a local package, run `pwsh -File scripts/package-release.ps1` from a clean c
 | Symptom | What to check |
 | --- | --- |
 | Computer stays disconnected | Check the console, confirm the SSE address under Settings and make sure only one helper is using port 3006. |
-| A tool is missing from a chat | Check permissions and the Computer connection, then refresh the instructions or start a new chat. |
+| A tool is missing from a chat | Check permissions and the Computer connection, then ask for a fresh tool_lookup with query "*". |
 | Web search has no results | Review the open Bing tab for a consent screen, a challenge or an empty result set. |
 | The type checker cannot find a package | Select the project root, install its dependencies and choose the relevant tsconfig for the package. |
 | An edit needs to be undone | Pass its recovery ID to `restore_file` with the same project folder selected. |

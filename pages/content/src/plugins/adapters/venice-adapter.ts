@@ -1,3 +1,4 @@
+import { isCurrentTurn, veniceTurn } from '../../core/venice-turn';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { platformForUrl } from '@extension/storage';
@@ -36,7 +37,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     'dom-manipulation',
   ];
   readonly name = 'VeniceAdapter';
-  readonly version = '1.0.0';
+  readonly version = '1.0.1';
   readonly hostnames = VeniceAdapter.hostnames;
   readonly capabilities = VeniceAdapter.capabilities;
 
@@ -44,6 +45,93 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   private mount?: { host: HTMLElement; root: Root };
   private submitting = false;
   private path = '';
+  private batch?: { turn: Element; path: string; items: Map<Element, string>; timer: number; deadline: number };
+
+  private cancelBatch(): void {
+    if (this.batch) window.clearTimeout(this.batch.timer);
+    this.batch = undefined;
+  }
+
+  // Group a complete assistant turn, including slow or approval-gated calls.
+  queueToolResult(panel: Element, result: string): void {
+    const turn = veniceTurn(panel);
+    const { mcpEnabled, preferences } = useUIStore.getState();
+    if (!turn || !mcpEnabled || !preferences.autoInsert || !isCurrentTurn(panel)) return;
+    if (this.batch?.turn !== turn) this.cancelBatch();
+    const batch = (this.batch ??= {
+      turn,
+      path: location.pathname,
+      items: new Map<Element, string>(),
+      timer: 0,
+      deadline: 0,
+    });
+    window.clearTimeout(batch.timer);
+    batch.items.set(panel, result);
+    batch.deadline = Date.now() + 90000;
+    const complete = async () => {
+      if (batch !== this.batch) return;
+      const current = useUIStore.getState();
+      if (
+        !current.mcpEnabled ||
+        !current.preferences.autoInsert ||
+        batch.path !== location.pathname ||
+        !isCurrentTurn(turn) ||
+        Date.now() > batch.deadline
+      ) {
+        this.cancelBatch();
+        return;
+      }
+      const panels = Array.from(turn.querySelectorAll('.function-results-panel[data-call-id]'));
+      const input = this.findPromptTextarea();
+      const busy =
+        !input ||
+        !!turn.querySelector('.function-loading,.exec-running') ||
+        !!(window as any).__mcpExecPending ||
+        panels.some(p => !batch.items.has(p)) ||
+        !input.form?.querySelector(SEND) ||
+        input.form.querySelector('button[aria-label*="stop" i]');
+      if (busy) {
+        batch.timer = window.setTimeout(complete, 250);
+        return;
+      }
+      if (!panels.length || panels.length !== batch.items.size) {
+        this.cancelBatch();
+        return;
+      }
+      const results = panels.map(p => batch.items.get(p)!);
+      this.cancelBatch();
+      for (const text of results) {
+        if (!inputChips.tryCapture(this, text, { source: 'tool-result' })) return;
+      }
+      if (!current.preferences.autoSubmit) return;
+      const delay = current.preferences.autoSubmitDelay * 1000;
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (
+        this.batch ||
+        !isCurrentTurn(turn) ||
+        batch.path !== location.pathname ||
+        this.findPromptTextarea() !== input ||
+        input.value ||
+        !this.canSendResults(input) ||
+        !inputChips.matchesResults(this, results)
+      )
+        return;
+      await this.submitForm({ formElement: input.form! }, results);
+    };
+    batch.timer = window.setTimeout(complete, 650 + preferences.autoInsertDelay * 1000);
+  }
+
+  private canSendResults(input: HTMLTextAreaElement): boolean {
+    const { mcpEnabled, preferences } = useUIStore.getState();
+    return (
+      mcpEnabled &&
+      preferences.autoSubmit &&
+      preferences.autoInsert &&
+      !!input.form &&
+      !input.form.querySelector('button[aria-label*="stop" i]') &&
+      !Array.from(input.form.querySelectorAll<HTMLInputElement>('input[type=file]')).some(field => field.files?.length)
+    );
+  }
 
   isSupported(): boolean {
     return platformForUrl(location.href)?.id === 'venice';
@@ -79,7 +167,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     return input.value === value;
   }
 
-  async submitForm(options?: { formElement?: HTMLFormElement }): Promise<boolean> {
+  async submitForm(options?: { formElement?: HTMLFormElement }, automaticResults?: string[]): Promise<boolean> {
     const input = this.findPromptTextarea();
     const form = input?.form;
     if (!input || !form || this.submitting || (options?.formElement && options.formElement !== form)) return false;
@@ -89,6 +177,11 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       await inputChips.flushBeforeSubmit(this);
       // A rerender may have changed the chat or replaced Send with Stop.
       if (location.pathname !== path || this.findPromptTextarea() !== input || !input.value.trim()) return false;
+      if (automaticResults) {
+        // Never submit a draft edited during React's asynchronous update.
+        const expected = automaticResults.join('\n\n').replace(/\r\n?/g, '\n');
+        if (!this.canSendResults(input) || input.value.trim() !== '---\n' + expected.trim()) return false;
+      }
       const button = form.querySelector<HTMLButtonElement>(SEND);
       if (
         !button ||
@@ -128,6 +221,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
 
   private syncComposerPopover(): void {
     if (this.path !== location.pathname) {
+      this.cancelBatch();
       this.path = location.pathname;
       inputChips.teardown();
     }
@@ -155,6 +249,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   }
 
   async deactivate(): Promise<void> {
+    this.cancelBatch();
     this.observer?.disconnect();
     this.observer = undefined;
     this.removeComposerPopover();

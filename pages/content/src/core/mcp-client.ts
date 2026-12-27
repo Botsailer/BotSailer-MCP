@@ -6,7 +6,7 @@ import { eventBus } from '../events/event-bus';
 import type { ServerConfig, ConnectionStatus } from '../types/stores';
 import { logMessage } from '../utils/helpers';
 import { pluginRegistry } from '../plugins';
-import { META_TOOLS, runMetaTool } from './metaTools';
+import { META_TOOLS, runMetaTool, TOOL_LOOKUP, listsAllTools } from './metaTools';
 
 // Wording that marks a tool error as an argument/validation failure worth
 // answering with the expected schema ("requires"/"must be one of" are the
@@ -416,12 +416,32 @@ class McpClient {
       throw new Error('Tool name is required and must be a string');
     }
 
-    // Meta-tools (get_tool_schema / tool_lookup) resolve entirely client-side
-    // from the tool store — no MCP server needed. Intercept BEFORE the
-    // connection guard and BEFORE contextBridge so they work offline and never
-    // reach the background/MCP proxy. Same result shape as a real tool call.
+    // Handle discovery locally, including when no desktop helper is running.
     if (META_TOOLS.has(toolName)) {
       logMessage(`[McpClient] Handling meta-tool locally: ${toolName}`);
+      // Recheck the helper when a chat asks what changed after startup.
+      if (toolName === TOOL_LOOKUP && listsAllTools(args?.query)) {
+        try {
+          let status = await this.getCurrentConnectionStatus();
+          if (!status.isConnected) {
+            // The first status request starts a background reconnect when needed.
+            await new Promise(resolve => setTimeout(resolve, 650));
+            status = await this.getCurrentConnectionStatus();
+          }
+          const connection = useConnectionStore.getState();
+          if (status.isConnected) {
+            if (connection.status !== 'connected') connection.setConnected(Date.now());
+            await this.getAvailableTools(true);
+          } else if (connection.status === 'connected') connection.setDisconnected();
+        } catch {
+          return {
+            content: [{ type: 'text', text: 'Could not refresh the connected tools. Check BotSailer and retry.' }],
+            isError: true,
+          };
+        }
+      }
+      const state = useToolStore.getState();
+      if (state.isLoadingEnablement) await state.loadToolEnablementState();
       return runMetaTool(toolName, args || {});
     }
 

@@ -6,15 +6,7 @@ import { cn } from '@src/lib/utils';
 import { logMessage } from '@src/utils/helpers';
 import { createLogger } from '@extension/shared/lib/logger';
 
-// Default delay values in seconds
-
 const logger = createLogger('Settings');
-
-const DEFAULT_DELAYS = {
-  autoInsertDelay: 2,
-  autoSubmitDelay: 2,
-  autoExecuteDelay: 2,
-} as const;
 
 const sectionLabelClass = 'text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500';
 const delayInputClass =
@@ -38,43 +30,11 @@ const Settings: React.FC = () => {
     // Update user preferences store with the new delay
     updatePreferences({ [`${type}Delay`]: delay });
 
-    // Store in localStorage
-    try {
-      const storedDelays = JSON.parse(localStorage.getItem('mcpDelaySettings') || '{}');
-      localStorage.setItem(
-        'mcpDelaySettings',
-        JSON.stringify({
-          ...storedDelays,
-          [`${type}Delay`]: delay,
-        }),
-      );
-    } catch (error) {
-      logger.error('[Settings] Error storing delay settings:', error);
-    }
-
     // Update automation state on window
     AutomationService.getInstance().updateAutomationStateOnWindow().catch(console.error);
   };
 
-  // Load stored delays on component mount, set default to 2 seconds if not set
-  React.useEffect(() => {
-    try {
-      const storedDelays = JSON.parse(localStorage.getItem('mcpDelaySettings') || '{}');
-      // If no stored delays, use defaults
-      if (Object.keys(storedDelays).length === 0) {
-        updatePreferences(DEFAULT_DELAYS);
-        localStorage.setItem('mcpDelaySettings', JSON.stringify(DEFAULT_DELAYS));
-      } else {
-        // Use stored delays
-        updatePreferences(storedDelays);
-      }
-    } catch (error) {
-      logger.error('[Settings] Error loading stored delay settings:', error);
-      // Set defaults on error
-      updatePreferences(DEFAULT_DELAYS);
-      localStorage.setItem('mcpDelaySettings', JSON.stringify(DEFAULT_DELAYS));
-    }
-  }, [updatePreferences]);
+  // Delay values already persist in the UI store. Mounting Settings must not overwrite them.
 
   return (
     <div className="py-3 space-y-5">

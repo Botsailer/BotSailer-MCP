@@ -1,3 +1,4 @@
+import { scopeSignature } from '../../../core/venice-turn';
 import { CONFIG } from '../core/config';
 import { safelySetContent, scheduleWork } from '../utils/index';
 import { storeExecutedFunction, generateContentSignature } from '../mcpexecute/storage';
@@ -367,7 +368,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
   }
 
   // Generate content signature for this function call
-  const contentSignature = generateContentSignature(functionName, parameters);
+  const contentSignature = scopeSignature(generateContentSignature(functionName, parameters), blockDiv);
 
   // Use DocumentFragment for efficient DOM construction
   const fragment = document.createDocumentFragment();
@@ -412,6 +413,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
 
   // userApproved is true only for a real click; auto-run uses element.click(), which is not one.
   const runCall = async (userApproved: boolean) => {
+    const requestPath = location.pathname;
     // Batch button state changes
     executeButton.disabled = true;
     buttonText.style.display = 'none';
@@ -486,6 +488,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
         const expectedLabels = userApproved ? shownLabels?.() : undefined;
         forgetLabels(functionName, parameters);
         const result = await mcpClient.callTool(functionName, parameters, { userApproved, expectedLabels });
+        if (location.hostname === 'venice.ai' && location.pathname !== requestPath) return;
         rememberLabels(functionName, parameters, result);
         if (isBrowserToolName(functionName) && !browserFailed(functionName, result)) onboardingStep('first_result');
 
@@ -503,12 +506,20 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
       } catch (toolError: any) {
         resetButtonState();
 
+        if (location.hostname === 'venice.ai' && location.pathname !== requestPath) return;
         const rawMessage = toolError instanceof Error ? toolError.message : String(toolError);
         const errorMessage = plainError(functionName, rawMessage);
 
         setStatus('error');
         displayResult(resultsPanel, loadingIndicator, false, errorMessage, performance.now() - t0);
 
+        if (location.hostname === 'venice.ai') {
+          getCurrentAdapter()?.queueToolResult?.(
+            resultsPanel,
+            '<function_result call_id="' + callId + '">\nERROR: ' + errorMessage + '\n</function_result>',
+          );
+          return;
+        }
         // Return the failure to the model too, as its own tool-result chip, so a
         // partially-failing multi-call batch still reports every call's outcome.
         // (Pre-flight failures above — no mcpClient / not ready — deliberately do not.)
@@ -1569,6 +1580,11 @@ export const displayResult = (
       // Dispatch event for normal-sized results
       const wrappedResult = `<function_result call_id="${callId}">\n${rawResultText}\n</function_result>`;
 
+      // Keep Venice result delivery in the same isolated extension context as the tool.
+      if (location.hostname === 'venice.ai') {
+        adapter?.queueToolResult?.(resultsPanel, wrappedResult);
+        return;
+      }
       // Dispatch event - delays are handled by automation service
       scheduleWork(() => {
         document.dispatchEvent(

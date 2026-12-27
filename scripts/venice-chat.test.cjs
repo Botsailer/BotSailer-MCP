@@ -147,4 +147,72 @@ test('Venice extension integration', async t => {
       assert.equal(await tools.count(), 1);
     });
   }
+
+  for (const kind of ['text', 'agent']) {
+    await t.test(
+      kind + ' auto mode batches results, waits for Send, accepts repeated IDs and protects drafts',
+      async t => {
+        const page = await context.newPage();
+        t.after(() => page.close());
+        page.setDefaultTimeout(18000);
+        await page.goto('https://venice.ai/chat/' + kind + '/conversation');
+        await page.locator('#chat .mcp-main-button').click();
+        await page.locator('label[for="auto-execute-toggle"]').click();
+        assert.ok(await page.locator('#auto-insert-toggle').isChecked());
+        assert.ok(await page.locator('#auto-submit-toggle').isChecked());
+        await page.locator('.mcp-close-button').first().click();
+        const lookup = (query, id) =>
+          [
+            { type: 'function_call_start', name: 'tool_lookup', call_id: id },
+            { type: 'parameter', key: 'query', value: query },
+            { type: 'function_call_end', call_id: id },
+          ]
+            .map(line => JSON.stringify(line))
+            .join('\n');
+        const nextTurn = async (text, first = false) =>
+          page.evaluate(
+            ({ text, first }) => {
+              let reply = document.querySelector('#reply');
+              if (!first) {
+                const turn = reply.closest('[data-chat-turn-anchor], [data-message-content]');
+                const copy = turn.cloneNode(true);
+                reply = copy.querySelector('#reply');
+                reply.id = 'next-reply';
+                reply.replaceChildren();
+                turn.parentElement.append(copy);
+              }
+              const pre = document.createElement('pre');
+              pre.textContent = text;
+              reply.append(pre);
+            },
+            { text, first },
+          );
+        const button = page.locator('#chat button[type=submit]');
+        await button.evaluate(b => b.setAttribute('aria-label', 'Stop generating'));
+        await nextTurn([lookup('all tools list', 1), lookup('*', 2), lookup('tab', 3)].join('\n'), true);
+        await page.locator('#reply .exec-success').nth(2).waitFor();
+        await page.waitForTimeout(1000);
+        assert.equal(await page.evaluate(() => window.sent.length), 0);
+        await button.evaluate(b => b.setAttribute('aria-label', 'Submit chat'));
+        await page.waitForFunction(() => window.sent.length === 1);
+        const first = (await page.evaluate(() => window.sent))[0][1];
+        assert.deepEqual(
+          [...first.matchAll(/<function_result call_id="(\d+)">/g)].map(m => m[1]),
+          ['1', '2', '3'],
+        );
+        assert.equal(first.match(/Computer (?:dis)?connected\./g)?.length, 2);
+        assert.doesNotMatch(first, /No tools match "(\*|all tools list)"/);
+        await page.locator('#chat textarea').fill('');
+        await nextTurn(lookup('all tools list', 1));
+        await page.waitForFunction(() => window.sent.length === 2);
+        await page.locator('#chat textarea').fill('Private draft');
+        await nextTurn(lookup('venice_test_tool', 1));
+        await page.locator('#chat #mcp-input-chips-host .chip').first().waitFor();
+        await page.waitForTimeout(500);
+        assert.equal(await page.locator('#chat textarea').inputValue(), 'Private draft');
+        assert.equal(await page.evaluate(() => window.sent.length), 2);
+        assert.equal(await page.locator('#user .function-block').count(), 0);
+      },
+    );
+  }
 });
