@@ -1,0 +1,13 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Keep routine upgrades together. Review breaking changes separately.
+    groups:
+      compatible-updates:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+    open-pull-requests-limit: 2

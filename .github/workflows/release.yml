@@ -1,0 +1,99 @@
+name: Build and release BotSailer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test Windows harness and extensions
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+    env:
+      HUSKY: '0'
+      TURBO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.x'
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+      - name: Use Git Bash for project scripts
+        run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\Git\bin'
+      - run: pnpm install --frozen-lockfile
+      - name: Build executable, both extensions and ZIP archives
+        id: package
+        run: ./scripts/package-release.ps1
+      - run: pnpm type-check
+      - run: pnpm test:local
+      - run: pnpm exec playwright install chromium
+      - run: pnpm test:search
+      - run: pnpm test:venice
+      - run: pnpm test:desktop
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: botsailer-release
+          path: ${{ steps.package.outputs.folder }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish versioned GitHub release
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency: botsailer-release-${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: botsailer-release
+          path: assets
+      - name: Check files and publish once per version
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha256sum --check SHA256SUMS.txt
+          # Remove the six releases from before the 1.0.0 restart. Their tags no longer exist.
+          for id in 499355505 499370309 499392521 499407948 499420648 499463577; do
+            if gh api "repos/$GH_REPO/releases/$id" --silent 2>/dev/null; then
+              gh api -X DELETE "repos/$GH_REPO/releases/$id" --silent
+              echo "Deleted old release $id"
+              sleep 1
+            fi
+          done
+          # A draft left behind by a deleted tag must not block publishing.
+          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+            echo "Release $TAG already exists. Keeping its assets unchanged."
+            exit 0
+          fi
+          if [[ "$GITHUB_REF_TYPE" == branch ]] && gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists. Run the workflow on that tag to release it."
+            exit 0
+          fi
+          gh release create "$TAG" BotSailer.exe BotSailer-*.zip SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "BotSailer $TAG" \
+            --notes "Windows users can extract the Windows ZIP, load the dist folder in Chrome or Edge, and run build/BotSailer.exe. The unsigned Windows harness, Chromium and Firefox extensions, complete source and SHA-256 checksums are available separately below."

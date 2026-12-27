@@ -1,0 +1,219 @@
+import desktopPackage from './package.json' with { type: 'json' };
+import { typescriptTools, runTypeScriptTool } from './tools/typescript-analysis.mjs';
+import { discovery, runInspectionTool } from './tools/project-inspection.mjs';
+import { skillTools, runSkillTool } from './tools/skills.mjs';
+import { httpTools, sendHttpRequest } from './tools/http-request.mjs';
+import http from 'node:http';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+import { z } from 'zod';
+import { files, commandSchema } from './tools/workspace-files.mjs';
+import {
+  formatCommandStatus,
+  startProjectCommand,
+  startTerminalCommand,
+  terminalTools,
+  terminateCommand,
+} from './tools/command-runner.mjs';
+
+function makeToolResponse(text, isError = false) {
+  return { content: [{ type: 'text', text }], isError };
+}
+
+const operations = {
+  ...files,
+  ...discovery,
+  ...typescriptTools,
+  ...skillTools,
+  ...httpTools,
+  ...terminalTools,
+  cancel_command: ['Stop the current approved job and its child processes.', { job_id: z.string().uuid() }],
+  run_command: [
+    'Run an allowed npm or Bun install, build, test, lint or typecheck task. Requires desktop approval. Check long jobs with command_status.',
+    commandSchema,
+  ],
+};
+
+// The extension gives up on a tool call after 30 seconds, including the time taken to approve it.
+const callBudgetMs = 28000;
+
+// Safe while a project build or install is changing files.
+const allowedDuringProjectCommand = new Set([
+  'cancel_command',
+  'search_files',
+  'read_file',
+  'list_files',
+  'git_changes',
+  'project_info',
+  'list_skills',
+  'use_skill',
+  'http_request',
+]);
+
+// Chromium omits Origin on GET requests from an extension that has access to the site (such as "all sites").
+// Pages cannot forge Sec-Fetch headers: their requests are same-origin, same-site or cross-site, and tabs navigate.
+const isExtensionGet = req =>
+  req.method === 'GET' &&
+  req.url === '/sse' &&
+  req.headers.origin === undefined &&
+  req.headers['sec-fetch-site'] === 'none' &&
+  req.headers['sec-fetch-mode'] === 'cors';
+
+export function createLocalMcpServer(project, requestDesktopApproval) {
+  const sessions = new Map();
+  let pending = false;
+  let current;
+
+  function registerSessionTools(transport) {
+    const mcp = new McpServer({ name: 'BotSailer', version: desktopPackage.version });
+    const isSessionActive = () => sessions.has(transport.sessionId);
+    const isOwnJob = id => current?.id === id && current.owner === sessions.get(transport.sessionId)?.origin;
+    for (const [name, [description, fields]] of Object.entries(operations)) {
+      mcp.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (args, { signal, _meta }) => {
+        if (pending) return makeToolResponse('Another request is in progress. Retry separately.', true);
+        const startsCommand = name === 'run_command' || name === 'run_terminal';
+        // Terminal commands can be long-lived servers, so they only block starting another command.
+        if (
+          current &&
+          !current.finished &&
+          (startsCommand || (!current.terminal && !allowedDuringProjectCommand.has(name)))
+        )
+          return makeToolResponse(
+            'A command is still running. Use command_status or cancel_command with job_id ' + current.id,
+            true,
+          );
+        const started = Date.now();
+        const remaining = () => callBudgetMs - (Date.now() - started);
+        pending = true;
+        try {
+          const key = _meta?.['botsailer.app/automation'];
+          const automation = typeof key === 'string' && /^[a-f0-9-]{36}$/.test(key) ? key : undefined;
+          if (
+            !(await requestDesktopApproval(
+              name,
+              args,
+              sessions.get(transport.sessionId)?.origin,
+              signal,
+              transport.sessionId,
+              automation,
+            ))
+          )
+            return makeToolResponse('Declined or timed out on the desktop.', true);
+          if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
+          if (name === 'http_request') return makeToolResponse(await sendHttpRequest(args, signal, remaining()));
+          if (startsCommand) {
+            // The browser can reconnect while a command runs, so the extension owns the job, not the connection.
+            const job = { owner: sessions.get(transport.sessionId).origin, terminal: name === 'run_terminal' };
+            const result = job.terminal
+              ? startTerminalCommand(job, project, args, Math.min(10000, Math.max(1000, remaining() - 1000)))
+              : startProjectCommand(job, project, args);
+            if (job.child) current = job;
+            return makeToolResponse(await result, job.failed);
+          }
+          if (name === 'cancel_command') {
+            if (!isOwnJob(args.job_id) || current.finished) throw Error('No matching running job.');
+            terminateCommand(current);
+            return makeToolResponse('Stop requested. Check command_status.');
+          }
+          const result = Object.hasOwn(typescriptTools, name)
+            ? runTypeScriptTool(project, name, args)
+            : Object.hasOwn(discovery, name)
+              ? runInspectionTool(project, name, args)
+              : Object.hasOwn(skillTools, name)
+                ? runSkillTool(project, name, args)
+                : project.runFileTool(name, args);
+          return makeToolResponse(result.length > 30000 ? result.slice(0, 30000) + '\n[Output truncated]' : result);
+        } catch (error) {
+          // Avoid revealing the absolute project path in ordinary filesystem errors.
+          return makeToolResponse(error.code || error.message, true);
+        } finally {
+          pending = false;
+        }
+      });
+    }
+    mcp.registerTool(
+      'command_status',
+      {
+        description: 'Read the latest output of a started command using its job_id.',
+        inputSchema: z.strictObject({ job_id: z.string() }),
+      },
+      async ({ job_id }) => {
+        if (!isOwnJob(job_id)) return makeToolResponse('No matching job.', true);
+        return makeToolResponse(formatCommandStatus(current), current.failed);
+      },
+    );
+    let tasks = [];
+    mcp.registerTool(
+      'task_list',
+      {
+        description: 'Read the session checklist or replace it with a new ordered list. Does not modify files.',
+        inputSchema: z.strictObject({
+          items: z
+            .array(
+              z.strictObject({ title: z.string().min(1).max(240), status: z.enum(['pending', 'in_progress', 'done']) }),
+            )
+            .max(50)
+            .optional(),
+        }),
+      },
+      async ({ items }) => {
+        if (items) tasks = items;
+        return makeToolResponse(JSON.stringify(tasks));
+      },
+    );
+    return mcp;
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    const port = req.socket.localPort;
+    if (
+      !['localhost:' + port, '127.0.0.1:' + port].includes(req.headers.host) ||
+      (!/^(chrome-extension:\/\/[a-p]{32}|moz-extension:\/\/[a-f0-9-]{36})$/.test(origin) && !isExtensionGet(req))
+    )
+      return res.writeHead(403).end();
+    if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, MCP-Protocol-Version, Last-Event-ID');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+
+    try {
+      if (req.method === 'GET' && req.url === '/sse') {
+        if (sessions.size >= 8) return res.writeHead(429).end();
+        const transport = new SSEServerTransport('/messages', res);
+        const mcp = registerSessionTools(transport);
+        sessions.set(transport.sessionId, { transport, origin });
+        const heartbeat = setInterval(() => res.write(': alive\n\n'), 15000);
+        res.once('close', () => {
+          clearInterval(heartbeat);
+          sessions.delete(transport.sessionId);
+        });
+        await mcp.connect(transport);
+        if (origin) console.log('Connected', origin);
+        return;
+      }
+      const url = new URL(req.url, 'http://localhost');
+      if (req.method === 'POST' && url.pathname === '/messages') {
+        const session = sessions.get(url.searchParams.get('sessionId'));
+        if (session && !session.origin) {
+          // Only the extension that opened the stream knows the session ID. Its POST requests carry Origin.
+          session.origin = origin;
+          console.log('Connected', origin);
+        }
+        if (!session || session.origin !== origin) return res.writeHead(403).end();
+        return await session.transport.handlePostMessage(req, res);
+      }
+      res.writeHead(404).end();
+    } catch {
+      if (!res.headersSent) res.writeHead(400);
+      res.end();
+    }
+  });
+  server.stop = () => {
+    terminateCommand(current);
+    server.close();
+    server.closeAllConnections();
+  };
+  return server;
+}

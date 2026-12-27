@@ -1,0 +1,7 @@
+packages:
+  - 'desktop'
+  - 'chrome-extension'
+  - 'pages/*'
+  # - 'pages/content/*'
+  - 'packages/*'
+  - 'tests/*'
