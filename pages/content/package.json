@@ -28,25 +28,25 @@
     "ajv": "^8.20.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "immer": "^10.2.0",
     "lucide-react": "^1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tailwind-merge": "^3.7.0",
+    "tailwind-merge": "^3.7.3",
     "tailwindcss-animate": "^1.0.7",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@extension/hmr": "workspace:*",
     "@extension/tsconfig": "workspace:*",
     "@extension/vite-config": "workspace:*",
     "@types/chrome": "0.3.10",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/webextension-polyfill": "^0.12.6",
-    "autoprefixer": "^10.6.2",
-    "postcss": "^8.5.33",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.35",
     "tailwindcss": "^3.4.19"
   },
   "author": "botsailer"
