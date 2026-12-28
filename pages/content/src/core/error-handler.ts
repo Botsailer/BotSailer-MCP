@@ -8,6 +8,7 @@
 import { eventBus } from '../events/event-bus';
 import type { CircuitBreaker } from './circuit-breaker';
 import { createLogger } from '@extension/shared/lib/logger';
+import { expectedError } from './expected-errors';
 
 const logger = createLogger('GlobalErrorHandler');
 
@@ -30,8 +31,18 @@ export interface ErrorReport {
   handled: boolean;
 }
 
+/** Chrome's Errors page shows an object as "[object Object]". */
+const describe = (context: ErrorContext): string => {
+  try {
+    return JSON.stringify(context);
+  } catch {
+    return `${context.component ?? ''} ${context.operation ?? ''}`.trim();
+  }
+};
+
 class GlobalErrorHandler {
   private initialized = false;
+  private emitting = false;
   private errorReports: ErrorReport[] = [];
   private maxReports = 100;
   private circuitBreaker?: CircuitBreaker;
@@ -64,6 +75,10 @@ class GlobalErrorHandler {
   private setupGlobalHandlers(): void {
     // Handle uncaught exceptions
     window.addEventListener('error', event => {
+      const expected = expectedError(event.message);
+      // An old tab cannot recover until it is refreshed, and the sidebar says so. Do not log it over and over.
+      if (expected === 'reloaded') event.preventDefault();
+      if (expected) return;
       this.handleError(event.error || new Error(event.message), {
         component: 'window',
         operation: 'global-error',
@@ -78,6 +93,7 @@ class GlobalErrorHandler {
     // Handle unhandled promise rejections
     window.addEventListener('unhandledrejection', event => {
       const error = event.reason instanceof Error ? event.reason : new Error(String(event.reason));
+      if (expectedError(error.message) === 'reloaded') return event.preventDefault();
       this.handleError(error, {
         component: 'window',
         operation: 'unhandled-promise-rejection',
@@ -100,6 +116,8 @@ class GlobalErrorHandler {
   private setupEventBusIntegration(): void {
     // Listen for error events from other parts of the application
     eventBus.on('error:unhandled', ({ error, context }) => {
+      // handleError sent this event itself and has already logged it.
+      if (this.emitting) return;
       try {
         // Add a marker to prevent recursive handling
         const contextWithMarker =
@@ -120,18 +138,14 @@ class GlobalErrorHandler {
       });
     });
 
-    eventBus.on('connection:error', ({ error }) => {
-      this.handleError(new Error(error), {
-        component: 'connection',
-        operation: 'mcp-connection',
-      });
-    });
+    // 'connection:error' is a status, such as BotSailer.exe being closed. The sidebar shows it with what to do.
   }
 
   /**
    * Handle an error with context
    */
   handleError(error: Error, context: ErrorContext = {}, severity: ErrorReport['severity'] = 'medium'): void {
+    if (expectedError(error?.message)) return;
     const errorId = this.generateErrorId();
     const report: ErrorReport = {
       error,
@@ -160,7 +174,12 @@ class GlobalErrorHandler {
       context.operation !== 'wildcard-event-listener'
     ) {
       // Emit error event
-      eventBus.emit('error:unhandled', { error, context });
+      this.emitting = true;
+      try {
+        eventBus.emit('error:unhandled', { error, context });
+      } finally {
+        this.emitting = false;
+      }
     }
 
     // Attempt recovery if circuit breaker is available
@@ -259,7 +278,7 @@ class GlobalErrorHandler {
       `[GlobalErrorHandler] ${report.severity.toUpperCase()} Error [${report.id}]:`,
       report.error.message,
       '\nContext:',
-      report.context,
+      describe(report.context),
       '\nStack:',
       report.error.stack,
     );

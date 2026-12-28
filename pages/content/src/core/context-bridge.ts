@@ -107,7 +107,7 @@ class ContextBridge {
 
       // Check if we can access extension ID
       if (!chrome.runtime.id) {
-        logger.error('[ContextBridge] Chrome extension ID not available');
+        logger.debug('[ContextBridge] Chrome extension ID not available');
         this.isExtensionContextValid = false;
         return false;
       }
@@ -125,7 +125,7 @@ class ContextBridge {
       this.isExtensionContextValid = true;
       return true;
     } catch (error) {
-      logger.error('[ContextBridge] Extension context validation failed:', error);
+      logger.debug('[ContextBridge] Extension context validation failed:', error);
       this.isExtensionContextValid = false;
 
       // Emit event to notify other components
@@ -167,7 +167,7 @@ class ContextBridge {
       } catch (error) {
         if (this.isExtensionContextValid) {
           this.isExtensionContextValid = false;
-          logger.error('[ContextBridge] Extension context invalidated:', error);
+          logger.debug('[ContextBridge] Extension context invalidated:', error);
           eventBus.emit('context:bridge-invalidated', {
             timestamp: now,
             error: error instanceof Error ? error.message : String(error),

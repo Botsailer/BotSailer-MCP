@@ -84,24 +84,8 @@ class GlobalEventHandlers {
     this.unsubscribeFunctions.push(eventBus.on('plugin:activation-failed', this._logEvent('plugin:activation-failed')));
 
     // Error events
-    this.unsubscribeFunctions.push(
-      eventBus.on('error:unhandled', data => {
-        try {
-          logger.error(
-            '[GlobalEventHandlers] Event "error:unhandled":',
-            data.error,
-            'Context:',
-            data.context,
-            'Stack:',
-            data.error?.stack,
-          );
-          // TODO: Integrate with a global error tracking service if available
-        } catch (handlerError) {
-          // Prevent recursive error handling by just logging to console without emitting events
-          logger.error('[GlobalEventHandlers] Error in error:unhandled handler:', handlerError);
-        }
-      }),
-    );
+    // GlobalErrorHandler reports these.
+    this.unsubscribeFunctions.push(eventBus.on('error:unhandled', this._logEvent('error:unhandled')));
     this.unsubscribeFunctions.push(
       eventBus.on('error:circuit-breaker-opened', this._logEvent('error:circuit-breaker-opened')),
     );

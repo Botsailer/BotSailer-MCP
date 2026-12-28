@@ -76,7 +76,7 @@ export const useConnectionStore = create<ConnectionState>()(
       setLastError: (error: string | null) => {
         set({ error });
         if (error) {
-          logger.error('[ConnectionStore] Error set:', error);
+          logger.debug('[ConnectionStore] Error set:', error);
           eventBus.emit('connection:error', { error: error });
         }
       },

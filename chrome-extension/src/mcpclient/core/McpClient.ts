@@ -229,7 +229,7 @@ export class McpClient extends EventEmitter<AllEvents> {
       });
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error(`Connection failed:`, error);
+      logger.warn('Connection failed:', error);
 
       // Clean up partial connection state
       await this.cleanup();
