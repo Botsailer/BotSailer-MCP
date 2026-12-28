@@ -26,7 +26,7 @@
     "test:local": "node --test desktop/tests/*.test.mjs",
     "test:desktop": "node scripts/windows-integration.test.cjs",
     "test:search": "node --test scripts/web-search.test.cjs",
-    "test:venice": "node --test scripts/venice-chat.test.cjs scripts/venice-autonomous.test.cjs scripts/venice-tools.test.cjs scripts/extension-errors.test.cjs",
+    "test:venice": "node --test scripts/venice-chat.test.cjs scripts/venice-autonomous.test.cjs scripts/venice-tools.test.cjs scripts/venice-react.test.cjs scripts/extension-errors.test.cjs",
     "e2e": "pnpm zip && turbo e2e",
     "e2e:firefox": "pnpm zip:firefox && turbo e2e",
     "lint": "turbo lint --continue -- --fix --cache --cache-location node_modules/.cache/.eslintcache",

@@ -184,14 +184,67 @@ const createThemedContainer = (className: string, blockId: string): HTMLDivEleme
   return container;
 };
 
+interface Fold {
+  slot: HTMLSlotElement;
+  /** The site's own text when it was last rendered. */
+  text: string;
+  card?: HTMLElement;
+}
+const folds = new WeakMap<HTMLElement, Fold>();
+
+/** The site's own text in a block, without the cards BotSailer added to it. */
+const siteText = (block: HTMLElement): string => {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, node =>
+    node instanceof Element
+      ? node.matches('.function-block, [data-mcp-fold]')
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_SKIP
+      : NodeFilter.FILTER_ACCEPT,
+  );
+  let text = '';
+  while (walker.nextNode()) text += walker.currentNode.nodeValue;
+  return text;
+};
+
 /**
- * Replaces the content of a block with new content
+ * Shows a card in place of a block's content. The content belongs to the site's framework: React crashes the
+ * whole page when it updates a node that is gone. So the nodes stay, and a slot shows only the card.
  */
-const replaceBlockContent = (block: HTMLElement, newContent: HTMLElement): void => {
-  while (block.firstChild) {
-    block.removeChild(block.firstChild);
+const foldBlock = (block: HTMLElement, card: HTMLElement): void => {
+  let fold = folds.get(block);
+  if (!fold) {
+    const slot = document.createElement('slot');
+    block.attachShadow({ mode: 'open' }).append(slot);
+    fold = { slot, text: '' };
+    folds.set(block, fold);
+    new MutationObserver(() => refreshFold(block)).observe(block, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
   }
-  block.appendChild(newContent);
+  fold.text = siteText(block);
+  fold.card = card;
+  fold.slot.name = card.slot = 'mcp-fold';
+  card.setAttribute('data-mcp-fold', '');
+  block.setAttribute('data-mcp-folded', '');
+  block.append(card);
+};
+
+/** The site changed a folded block, or uses its element for another message now. Render it again. */
+const refreshFold = (block: HTMLElement): void => {
+  const fold = folds.get(block);
+  if (!fold) return;
+  const text = siteText(block);
+  if (text === fold.text && (!fold.card || fold.card.parentNode === block)) return;
+  fold.text = text;
+  fold.card?.remove();
+  fold.card = undefined;
+  // An unnamed slot shows the site's own content.
+  fold.slot.name = '';
+  block.removeAttribute('data-mcp-folded');
+  processedResultElements.delete(block);
+  renderFunctionResult(block, { current: false });
 };
 
 /**
@@ -251,13 +304,13 @@ const renderSystemMessageBox = (block: HTMLElement, content: string): void => {
       const text = document.createElement('div');
       text.className = 'system-message-user-text';
       text.textContent = userText;
-      // The site styles its own paragraph element, which is about to be replaced.
+      // The site styles its own paragraph element, which is about to be hidden.
       const own = getComputedStyle(block.querySelector('p') ?? block);
       for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'color'] as const) text.style[k] = own[k];
       wrapper.append(text, systemContainer);
-      replaceBlockContent(block, wrapper);
+      foldBlock(block, wrapper);
     } else {
-      replaceBlockContent(block, systemContainer);
+      foldBlock(block, systemContainer);
     }
   } catch (e) {
     logger.error('[renderSystemMessageBox] Error rendering system message:', e);
@@ -378,8 +431,7 @@ export const renderFunctionResult = (block: HTMLElement, isProcessingRef: { curr
     processedResultElements.add(block);
 
     // Get the content of the block
-    // let content = block.textContent || '';
-    let content = block.textContent || '';
+    const content = siteText(block);
 
     // Check if it contains BotSailer system message tags
     if (
@@ -438,8 +490,8 @@ export const renderFunctionResult = (block: HTMLElement, isProcessingRef: { curr
       // Create the complete expandable block
       const resultContainer = createExpandableBlock(config, contentArea);
 
-      // Replace the original block with our rendered version
-      replaceBlockContent(block, resultContainer);
+      // Show our rendered version instead of the original content
+      foldBlock(block, resultContainer);
 
       // Store the rendered block for future reference
       renderedFunctionResults.set(blockId, resultContainer);

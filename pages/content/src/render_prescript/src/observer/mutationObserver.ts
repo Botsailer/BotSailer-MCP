@@ -162,7 +162,7 @@ export const checkForUnprocessedFunctionCalls = (): number => {
   // Process each target element
   const elements = getTargetElements();
   for (const element of elements) {
-    if (!processedElements.has(element) && !element.closest('.function-block')) {
+    if (!processedElements.has(element) && !element.closest('.function-block, [data-mcp-folded]')) {
       // Ordinary code blocks never enter processedElements; skip re-parsing them until their text changes.
       const text = element.textContent ?? '';
       if (nonToolText.get(element) === text) continue;
