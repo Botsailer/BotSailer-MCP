@@ -2,18 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { searchProjectFiles, searchTools, skip } from './file-search.mjs';
-import { runGit } from './git.mjs';
 
 const location = z.string().max(512);
 export const discovery = {
   ...searchTools,
-  git_changes: [
-    'Review local Git status, unstaged diff, staged diff or recent commits. Read-only.',
-    {
-      view: z.enum(['status', 'diff', 'staged', 'log']),
-      path: location.optional(),
-    },
-  ],
   project_info: [
     'Identify top-level project files, package manager, npm scripts and dependency names. No commands run.',
     {
@@ -30,29 +22,8 @@ export const discovery = {
   ],
 };
 
-function inspectGitChanges(project, args) {
-  const run = parts => runGit(project.root, parts);
-  if (
-    !fs.existsSync(path.join(project.root, '.git')) ||
-    path.relative(project.root, run(['rev-parse', '--show-toplevel']).trim())
-  )
-    throw Error('Choose a Git repository root.');
-  const view = {
-    status: ['status', '--short', '--branch'],
-    log: ['log', '-15', '--oneline', '--no-show-signature'],
-    diff: ['diff', '--no-ext-diff', '--no-textconv'],
-    staged: ['diff', '--cached', '--no-ext-diff', '--no-textconv'],
-  }[args.view];
-  if (args.path) {
-    project.resolveProjectPath(args.path, true);
-    view.push('--', args.path);
-  }
-  return run(view) || 'No changes.';
-}
-
 export function runInspectionTool(project, name, args) {
   if (name === 'search_files') return searchProjectFiles(project, args);
-  if (name === 'git_changes') return inspectGitChanges(project, args);
   const file = project.resolveProjectPath(args.path);
   if (name === 'project_info') {
     const items = fs.readdirSync(file);

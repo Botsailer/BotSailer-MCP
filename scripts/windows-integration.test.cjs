@@ -49,8 +49,8 @@ const { chromium } = require('playwright'),
     const worker = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker', { timeout: 9000 }));
     const p = await context.newPage();
     await p.goto(new URL('/options/index.html#computer', worker.url()).href);
-    await p.getByText('Connected. 24 actions', { exact: false }).first().waitFor({ timeout: 13000 });
-    console.log('Extension discovered all 24 tools.');
+    await p.getByText('Connected. 26 actions', { exact: false }).first().waitFor({ timeout: 13000 });
+    console.log('Extension discovered all 26 tools.');
     const call = async (toolName, args) =>
       p.evaluate(
         async payload =>

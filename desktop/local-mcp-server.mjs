@@ -1,6 +1,8 @@
 import desktopPackage from './package.json' with { type: 'json' };
 import { typescriptTools, runTypeScriptTool } from './tools/typescript-analysis.mjs';
 import { discovery, runInspectionTool } from './tools/project-inspection.mjs';
+import { gitTools, planRestore, runGitTool } from './tools/git-tools.mjs';
+import { githubTools, runGitHubTool } from './tools/github-actions.mjs';
 import { skillTools, runSkillTool } from './tools/skills.mjs';
 import { httpTools, sendHttpRequest } from './tools/http-request.mjs';
 import http from 'node:http';
@@ -53,6 +55,8 @@ function describeError(project, error, args) {
 const operations = {
   ...files,
   ...discovery,
+  ...gitTools,
+  ...githubTools,
   ...typescriptTools,
   ...skillTools,
   ...httpTools,
@@ -78,6 +82,7 @@ const allowedDuringProjectCommand = new Set([
   'file_info',
   'list_files',
   'git_changes',
+  'github_actions',
   'project_info',
   'list_skills',
   'use_skill',
@@ -92,6 +97,13 @@ const isExtensionGet = req =>
   req.headers.origin === undefined &&
   req.headers['sec-fetch-site'] === 'none' &&
   req.headers['sec-fetch-mode'] === 'cors';
+
+// Show which files a request touches when its arguments do not say.
+function describeRequest(project, name, args) {
+  if (name === 'undo_changes') return { files: project.recoveryPaths(args.recovery_ids), ...args };
+  if (name === 'git_restore') return { files: planRestore(project, args).restore.map(file => file.path), ...args };
+  return args;
+}
 
 export function createLocalMcpServer(project, requestDesktopApproval) {
   const sessions = new Map();
@@ -155,7 +167,7 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
             name !== 'cancel_command' &&
             !(await requestDesktopApproval(
               name,
-              name === 'undo_changes' ? { files: project.recoveryPaths(args.recovery_ids), ...args } : args,
+              describeRequest(project, name, args),
               sessions.get(transport.sessionId)?.origin,
               signal,
               transport.sessionId,
@@ -165,6 +177,8 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
             return makeToolResponse('Declined or timed out on the desktop.', true);
           if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
           if (name === 'http_request') return makeToolResponse(await sendHttpRequest(args, signal, remaining()));
+          if (name === 'github_actions')
+            return makeToolResponse(await runGitHubTool(project, args, signal, remaining()));
           if (startsCommand) {
             // The browser can reconnect while a command runs, so the extension owns the job, not the connection.
             const job = { owner: sessions.get(transport.sessionId).origin, terminal: name === 'run_terminal' };
@@ -191,7 +205,9 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
               ? runInspectionTool(project, name, args)
               : Object.hasOwn(skillTools, name)
                 ? runSkillTool(project, name, args)
-                : project.runFileTool(name, args);
+                : Object.hasOwn(gitTools, name)
+                  ? runGitTool(project, name, args)
+                  : project.runFileTool(name, args);
           return makeToolResponse(
             typeof result === 'string' && result.length > 30000
               ? result.slice(0, 30000) + '\n[Output truncated]'

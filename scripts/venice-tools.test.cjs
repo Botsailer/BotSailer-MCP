@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { tmpdir } = require('node:os');
 const { test } = require('node:test');
@@ -109,6 +110,29 @@ test('Venice with desktop tools', { concurrency: 2 }, async t => {
       await bar.getByText('b.js has changed since').waitFor();
       await waitForFile('a.js', 'if (x) {\n  one();\n}\n');
       assert.equal(read('b.js'), 'mine\n');
+    }),
+  );
+
+  cases.push(
+    t.test('restores a file from Git and offers Undo', async t => {
+      const { page, root, answer, read, waitForFile } = await openChatWithHelper(t, { 'a.js': 'good\n' });
+      const git = (...args) =>
+        execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+          cwd: root,
+          windowsHide: true,
+        });
+      git('init', '-q');
+      git('config', 'core.autocrlf', 'false');
+      git('add', '.');
+      git('commit', '-qm', 'First');
+      fs.writeFileSync(path.join(root, 'a.js'), 'broken\n');
+      assert.match(await answer(block('git_changes', 1, { view: 'diff' })), /-good\s+\+broken/);
+      assert.match(await answer(block('git_restore', 1, { paths: ['a.js'] })), /Restored from commit/);
+      assert.equal(read('a.js'), 'good\n');
+      const card = page.locator('.function-block').last();
+      await card.locator('.result-undo-button').click();
+      await card.getByText('Undone').waitFor();
+      await waitForFile('a.js', 'broken\n');
     }),
   );
 

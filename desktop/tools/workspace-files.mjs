@@ -162,6 +162,18 @@ export class ProjectWorkspace {
     return id;
   }
 
+  /** Writes a file that may be missing, with its folders. Returns the change for the result. */
+  writeSavedFile(file, bytes) {
+    this.createDirectory(path.dirname(file));
+    const target = this.resolveProjectPath(file, true);
+    if (fs.existsSync(target)) {
+      this.resolveProjectPath(file);
+      return { action: 'edited', recovery_id: this.replaceFile(target, bytes) };
+    }
+    fs.writeFileSync(target, bytes, { flag: 'wx' });
+    return { action: 'created', recovery_id: this.saveRecovery(target, { action: 'created', after: hash(bytes) }) };
+  }
+
   createDirectory(input) {
     if (path.isAbsolute(input) || input.split(/[\\/]/).includes('..')) throw Error('Use a relative project path.');
     let rel = '';

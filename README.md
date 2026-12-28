@@ -98,8 +98,10 @@ If a call arrives broken or cut off, nothing runs and the AI gets the reason, so
 | Create and organize | `create_directory` creates nested folders. `create_file` adds missing folders and replaces a file only with `overwrite`. `move_file` refuses overwrites. |
 | Edit | `edit_file` replaces text or lines, inserts, deletes, and takes multi-file batches and `preview`. It ignores differences in indentation, returns the changed lines, and stops with the matching line numbers instead of guessing. |
 | Recover | `delete_file` removes one regular file. `undo_changes` takes back edits, new files, moves and deletions by recovery ID, and stops if a file changed since. `restore_file` puts a saved copy back regardless. |
+| Restore from Git | `git_restore` puts files or folders back to the last commit or an older one. It backs up each file first, so Undo takes it back, and it never changes commits, branches or staged changes. |
+| GitHub Actions | `github_actions` lists runs, shows failed steps with their error messages, and reads job logs. Logs and private repositories need a token, see below. |
 | Check code | `check_types` reports file, line, column and TypeScript diagnostic code for TS, TSX, JS and JSX. `inspect_symbol` provides outline, search, hover, definitions, references and implementations. |
-| Review | `git_changes` returns status, diff, staged changes or recent history at a Git root. `notebook` lists Jupyter cells, reads text output or replaces a cell source and clears its outputs. |
+| Review | `git_changes` returns status, diff, staged changes, recent history or one commit at a Git root, and compares the files with any commit. `notebook` lists Jupyter cells, reads text output or replaces a cell source and clears its outputs. |
 | Run tasks | `run_command` starts a supported npm or Bun task. `run_terminal` runs any command. `command_status` and `cancel_command` take the returned `job_id`. A program that a command leaves in the background does not block the next command, and `cancel_command` stops it too. |
 | Send requests | `http_request` sends any method, headers and body to a web or local address and returns the status, headers and body. |
 | Use skills | `list_skills` finds AI skills installed on this PC. `use_skill` loads the instructions or a supporting file of one skill. |
@@ -118,6 +120,10 @@ Example `edit_file` preview. Each edit refers to the text after the preceding ed
 ```
 
 Text editing supports files up to 10 MB and keeps their encoding (UTF-8, UTF-16 or windows-1252), byte order mark and line endings. Use project-relative paths. Recovery copies stay under `%LOCALAPPDATA%\BotSailer\Recovery` until you remove them. They can contain sensitive data. Type checks use the nearest tsconfig or inferred settings. Use `config` to select a leaf project in a monorepo. Install the project's dependencies for accurate results. The checker limits source projects to 3,500 files. It cannot resolve dependencies outside the chosen root.
+
+### GitHub Actions
+
+`github_actions` uses the `origin` remote on github.com. Public repositories work without signing in. GitHub shows logs and private repositories only with a token. The helper uses the environment variable `GITHUB_TOKEN` or `GH_TOKEN`, or the account of the GitHub CLI (`gh auth login`). Use a fine-grained token with read-only access to Actions, because terminal commands you approve can read environment variables too. Restart the helper after you set it.
 
 ### Installed skills
 

@@ -5,6 +5,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
+import { locateExecutable } from './executables.mjs';
 
 export const terminalTools = {
   run_terminal: [
@@ -17,22 +18,6 @@ export const terminalTools = {
     },
   ],
 };
-
-// Resolve installed tools ahead of the project. Do not search the working directory,
-// parse user-provided arguments, or rely on .cmd/.ps1 wrappers.
-function locateExecutable(names) {
-  const dirs = (process.env.PATH ?? '')
-    .split(path.delimiter)
-    .map(dir => dir.replace(/^"|"$/g, ''))
-    .filter(dir => path.isAbsolute(dir));
-  for (const dir of dirs) {
-    for (const name of names) {
-      const file = path.join(dir, name);
-      if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
-    }
-  }
-  throw Error('Could not find ' + names[0] + ' on PATH.');
-}
 
 function resolveProjectCommand(command) {
   if (command.startsWith('bun '))
