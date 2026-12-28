@@ -113,6 +113,45 @@ test('Venice with desktop tools', { concurrency: 2 }, async t => {
   );
 
   cases.push(
+    t.test('stops commands and the programs they leave running', { skip: process.platform !== 'win32' }, async t => {
+      const { page, answer } = await openChatWithHelper(t, {
+        // Ends itself, in case the test fails before stopping it.
+        'idle.cjs': "console.log('pid ' + process.pid); setTimeout(() => {}, 40000)",
+      });
+      const isAlive = pid => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      };
+      const cards = page.locator('.function-block');
+      const stop = card => card.locator('.result-stop-command');
+      const command = 'Start-Process -NoNewWindow node idle.cjs; Start-Sleep 1';
+      const left = await answer(block('run_terminal', 1, { command }));
+      assert.match(left, /Left running in the background: [^\n]*node\.exe/);
+      const pid = Number(/pid (\d+)/.exec(left)[1]);
+      const leftCard = cards.nth((await cards.count()) - 1);
+
+      // It does not block the next command. One that is still running does, and its blocked successor can stop it.
+      assert.match(await answer(block('run_terminal', 1, { command: 'echo next' })), /Exit code 0\s+next/);
+      assert.match(
+        await answer(block('run_terminal', 1, { command: 'node idle.cjs' })),
+        /Running\. Call command_status/,
+      );
+      assert.match(await answer(block('run_terminal', 1, { command: 'echo blocked' })), /A command is still running/);
+      await stop(cards.last()).click();
+      await cards.last().getByText('Stopped', { exact: true }).waitFor();
+      assert.match(await answer(block('run_terminal', 1, { command: 'echo free' })), /Exit code 0\s+free/);
+
+      assert.ok(isAlive(pid));
+      await stop(leftCard).click();
+      await leftCard.getByText('Stopped', { exact: true }).waitFor();
+      assert.equal(isAlive(pid), false);
+    }),
+  );
+
+  cases.push(
     t.test('stops a call and answers calls that are broken or cut off', async t => {
       const { page, root, answer, waiting } = await openChatWithHelper(t, { 'a.js': 'one\n' });
       const before = await sentCount(page);

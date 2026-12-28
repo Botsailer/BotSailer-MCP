@@ -12,6 +12,7 @@ import {
   formatCommandStatus,
   startProjectCommand,
   startTerminalCommand,
+  stopCommand,
   terminalTools,
   terminateCommand,
 } from './tools/command-runner.mjs';
@@ -56,7 +57,10 @@ const operations = {
   ...skillTools,
   ...httpTools,
   ...terminalTools,
-  cancel_command: ['Stop the current approved job and its child processes.', { job_id: z.string().uuid() }],
+  cancel_command: [
+    'Stop a started command and every program it started, including one it left running in the background.',
+    { job_id: z.string().uuid() },
+  ],
   run_command: [
     'Run an allowed npm or Bun install, build, test, lint or typecheck task. Requires desktop approval. Check long jobs with command_status.',
     commandSchema,
@@ -93,6 +97,8 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
   const sessions = new Map();
   let queue = Promise.resolve();
   let current;
+  // Older commands stay reachable, because they may have left a program running.
+  const jobs = new Map();
 
   // One call at a time. A second call waits its turn instead of failing. Returns null if there is no time left.
   async function takeTurn(signal, waitMs) {
@@ -116,7 +122,10 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
   function registerSessionTools(transport) {
     const mcp = new McpServer({ name: 'BotSailer', version: desktopPackage.version });
     const isSessionActive = () => sessions.has(transport.sessionId);
-    const isOwnJob = id => current?.id === id && current.owner === sessions.get(transport.sessionId)?.origin;
+    const findOwnJob = id => {
+      const job = jobs.get(id);
+      return job?.owner === sessions.get(transport.sessionId)?.origin ? job : undefined;
+    };
     for (const [name, [description, fields]] of Object.entries(operations)) {
       mcp.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (args, { signal, _meta }) => {
         const started = Date.now();
@@ -133,7 +142,10 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
             (startsCommand || (!current.terminal && !allowedDuringProjectCommand.has(name)))
           )
             return makeToolResponse(
-              'A command is still running. Use command_status or cancel_command with job_id ' + current.id,
+              'A command is still running. Use command_status or cancel_command with job_id ' +
+                current.id +
+                '\nIt was started with: ' +
+                current.command.slice(0, 200),
               true,
             );
           const key = _meta?.['botsailer.app/automation'];
@@ -159,14 +171,19 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
             const result = job.terminal
               ? startTerminalCommand(job, project, args, Math.min(10000, Math.max(1000, remaining() - 1000)))
               : startProjectCommand(job, project, args);
-            if (job.child) current = job;
-            signal.addEventListener('abort', () => terminateCommand(job), { once: true });
+            if (job.child) {
+              current = job;
+              jobs.set(job.id, job);
+              if (jobs.size > 20) jobs.delete(jobs.keys().next().value);
+            }
+            signal.addEventListener('abort', () => void stopCommand(job), { once: true });
             return makeToolResponse(await result, job.failed);
           }
           if (name === 'cancel_command') {
-            if (!isOwnJob(args.job_id) || current.finished) throw Error('No matching running job.');
-            terminateCommand(current);
-            return makeToolResponse('Stop requested. Check command_status.');
+            const job = findOwnJob(args.job_id);
+            if (!job) throw Error('No matching job.');
+            const { text, failed } = await stopCommand(job);
+            return makeToolResponse(text, failed);
           }
           const result = Object.hasOwn(typescriptTools, name)
             ? runTypeScriptTool(project, name, args)
@@ -194,8 +211,9 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
         inputSchema: z.strictObject({ job_id: z.string() }),
       },
       async ({ job_id }) => {
-        if (!isOwnJob(job_id)) return makeToolResponse('No matching job.', true);
-        return makeToolResponse(formatCommandStatus(current), current.failed);
+        const job = findOwnJob(job_id);
+        if (!job) return makeToolResponse('No matching job.', true);
+        return makeToolResponse(formatCommandStatus(job), job.failed);
       },
     );
     let tasks = [];

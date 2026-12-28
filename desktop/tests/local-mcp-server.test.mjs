@@ -398,9 +398,48 @@ test('run_terminal runs any command in each shell', { skip: process.platform !==
   assert.match(await stranger('cancel_command'), /No matching/);
   const again = await connect(origin);
   assert.match(await again('command_status'), /^Running/);
-  assert.match(await again('cancel_command'), /Stop requested/);
-  await delay(500);
+  assert.match(await again('cancel_command'), /^Stopped .*node\.exe/);
   assert.match(await call('command_status', { job_id }, true), /^Exit code/);
   assert.match(await call('http_request', { url: 'http://localhost:' + port }, true), /ECONNREFUSED/);
   assert.ok(requests.includes('run_terminal'), 'Terminal commands need desktop approval');
 });
+test(
+  'a program left in the background neither blocks commands nor survives cancel_command',
+  { skip: process.platform !== 'win32' },
+  async t => {
+    const { call, root } = await startTestSession(t);
+    // Ends itself, in case the test fails before stopping it.
+    fs.writeFileSync(path.join(root, 'idle.cjs'), "console.log('pid ' + process.pid); setTimeout(() => {}, 25000)");
+    const isAlive = pid => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    const leftBehind = async (command, shell) => {
+      const result = await call('run_terminal', { command, shell });
+      assert.match(result, /^Exit code 0\nLeft running in the background: [^\n]*node\.exe/);
+      const pid = Number(/^pid (\d+)/m.exec(result)[1]);
+      assert.ok(isAlive(pid));
+      return { pid, job_id: /job_id ([\w-]+)/.exec(result)[1] };
+    };
+    const first = await leftBehind('Start-Process -NoNewWindow node idle.cjs; Start-Sleep 1', 'powershell');
+    const second = await leftBehind('node idle.cjs & sleep 1', 'bash');
+    const third = await leftBehind('start /b node idle.cjs & ping -n 2 127.0.0.1 >nul', 'cmd');
+
+    for (const { pid, job_id } of [first, second]) {
+      assert.match(await call('cancel_command', { job_id }), new RegExp('^Stopped .*' + pid));
+      assert.equal(isAlive(pid), false);
+      assert.equal(await call('cancel_command', { job_id }, true), 'Already ended.');
+    }
+    // CMD hides which program is its own. It is named but not stopped on a guess.
+    assert.match(
+      await call('cancel_command', { job_id: third.job_id }, true),
+      new RegExp('for certain.*PID ' + third.pid),
+    );
+    assert.ok(isAlive(third.pid));
+    await call('run_terminal', { command: 'taskkill /PID ' + third.pid + ' /F' });
+    assert.equal(isAlive(third.pid), false);
+  },
+);

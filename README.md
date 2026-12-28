@@ -100,7 +100,7 @@ If a call arrives broken or cut off, nothing runs and the AI gets the reason, so
 | Recover | `delete_file` removes one regular file. `undo_changes` takes back edits, new files, moves and deletions by recovery ID, and stops if a file changed since. `restore_file` puts a saved copy back regardless. |
 | Check code | `check_types` reports file, line, column and TypeScript diagnostic code for TS, TSX, JS and JSX. `inspect_symbol` provides outline, search, hover, definitions, references and implementations. |
 | Review | `git_changes` returns status, diff, staged changes or recent history at a Git root. `notebook` lists Jupyter cells, reads text output or replaces a cell source and clears its outputs. |
-| Run tasks | `run_command` starts a supported npm or Bun task. `run_terminal` runs any command. `command_status` and `cancel_command` take the returned `job_id`. |
+| Run tasks | `run_command` starts a supported npm or Bun task. `run_terminal` runs any command. `command_status` and `cancel_command` take the returned `job_id`. A program that a command leaves in the background does not block the next command, and `cancel_command` stops it too. |
 | Send requests | `http_request` sends any method, headers and body to a web or local address and returns the status, headers and body. |
 | Use skills | `list_skills` finds AI skills installed on this PC. `use_skill` loads the instructions or a supporting file of one skill. |
 | Plan | `task_list` reads or replaces the session checklist. |

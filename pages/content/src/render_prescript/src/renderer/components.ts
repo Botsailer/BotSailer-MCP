@@ -1177,7 +1177,11 @@ const addStopCommandButton = (header: HTMLElement, jobId: string): void => {
         { job_id: jobId },
         { userApproved: true, automation: autonomousId() },
       );
-      button.textContent = reply?.isError ? 'Already ended' : 'Stopped';
+      const reason = String(reply?.content?.[0]?.text ?? '');
+      const ended = /^(Already ended|No matching)/.test(reason);
+      button.textContent = !reply?.isError ? 'Stopped' : ended ? 'Already ended' : 'Could not stop';
+      button.title = reason;
+      button.disabled = !reply?.isError || ended;
     } catch (error) {
       button.textContent = 'Stop command';
       button.title = error instanceof Error ? error.message : String(error);
@@ -1364,7 +1368,11 @@ export const displayResult = (
     resultsPanel.appendChild(header);
     const changes = changesIn(result);
     if (changes.length) addUndoButton(header, changes);
-    const jobId = /^Running\. Call command_status with job_id ([\w-]+)/.exec(rawResultText)?.[1];
+    // Also offered when an older command blocks this one, or when a command left a program running.
+    const jobId =
+      /^(?:Running\. Call|A command is still running\.|[^\n]*\nLeft running in the background:)[^\n]* job_id ([\w-]+)/.exec(
+        rawResultText,
+      )?.[1];
     if (jobId && functionName !== 'command_status') addStopCommandButton(header, jobId);
     // `site` marks a site that is not allowed yet, even when the open or navigate itself worked.
     const site = isBrowserToolName(functionName) && typeof result?.site === 'string' ? result.site : undefined;
