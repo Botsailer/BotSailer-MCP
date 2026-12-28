@@ -794,7 +794,7 @@ function automationKey(sender: chrome.runtime.MessageSender) {
   if (
     sender.tab?.id == null ||
     sender.frameId !== 0 ||
-    !/^https:\/\/venice\.ai\/chat\/(text|agent)(?:[/?#]|$)/.test(sender.url ?? '')
+    !/^https:\/\/venice\.ai\/chat\/(agent|classic|text)(?:[/?#]|$)/.test(sender.url ?? '')
   )
     return;
   return 'botsailer:autonomous:' + sender.tab.id;

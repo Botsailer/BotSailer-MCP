@@ -67,12 +67,16 @@ export function findTurn(place: CallPlace): Element | 'gone' | 'over' {
 }
 
 // Every new chat starts at one of these URLs and gets its own when the first message is sent.
-const NEW_CHAT = /^\/chat\/(agent|text)\/?$/;
+const NEW_CHAT = /^\/chat\/(agent|classic|text)\/?$/;
 export const isNewChat = () => onVenice && NEW_CHAT.test(location.pathname);
 
 /** Whether the page still shows the chat that was at this path, including a new chat that just got its URL. */
-export const sameChat = (path: string) =>
-  location.pathname === path || (NEW_CHAT.test(path) && location.pathname.startsWith(path.replace(/\/$/, '') + '/'));
+export const sameChat = (path: string) => {
+  if (location.pathname === path) return true;
+  const kind = NEW_CHAT.exec(path)?.[1];
+  // Classic has two addresses, and either can be the start of its chat URLs.
+  return !!kind && (kind === 'agent' ? /^\/chat\/agent\/./ : /^\/chat\/(classic|text)\/./).test(location.pathname);
+};
 
 export function scopeSignature(signature: string, node: Element): string {
   if (!onVenice) return signature;

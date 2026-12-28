@@ -25,7 +25,7 @@ test('Venice extension integration', async t => {
     }),
   );
 
-  for (const kind of ['text', 'agent']) {
+  for (const kind of ['text', 'classic', 'agent']) {
     await t.test(kind, async t => {
       const page = await context.newPage();
       t.after(() => page.close());
@@ -118,7 +118,7 @@ test('Venice extension integration', async t => {
     });
   }
 
-  for (const kind of ['text', 'agent']) {
+  for (const kind of ['classic', 'agent']) {
     await t.test(
       kind + ' auto mode batches results, waits for Send, accepts repeated IDs and protects drafts',
       async t => {

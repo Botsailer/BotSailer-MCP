@@ -18,6 +18,7 @@ const page = 'https://chatgpt.com/c/1';
 test('Venice browser requests are attributed only to chat pages', () => {
   const label = (url: string) => describeBrowserCall('browser_list_tabs', {}, url).title.split(' wants')[0];
   assert.equal(label('https://venice.ai/chat/text'), 'Venice AI');
+  assert.equal(label('https://venice.ai/chat/classic'), 'Venice AI');
   assert.equal(label('https://venice.ai/chat/agent/xNeBxbs'), 'Venice AI');
   for (const url of [
     'https://venice.ai/studio',

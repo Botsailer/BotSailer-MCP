@@ -140,9 +140,9 @@ const manifest = {
       js: ['content/index.iife.js'],
       run_at: 'document_idle',
     },
-    // Venice Classic and Agentic Chat. Keep the marketing site and studio out.
+    // Venice Agentic Chat, and Classic at its current and older address. Keep the marketing site and studio out.
     {
-      matches: ['https://venice.ai/chat/text*', 'https://venice.ai/chat/agent*'],
+      matches: ['https://venice.ai/chat/agent*', 'https://venice.ai/chat/classic*', 'https://venice.ai/chat/text*'],
       js: ['content/index.iife.js'],
       run_at: 'document_idle',
     },

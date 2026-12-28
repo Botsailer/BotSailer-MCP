@@ -182,7 +182,7 @@ export const WEBSITE_CONFIGS: Array<{
     },
   },
   {
-    urlPattern: /^https:\/\/venice\.ai\/chat\/(?:agent|text)(?:[/?#]|$)/,
+    urlPattern: /^https:\/\/venice\.ai\/chat\/(?:agent|classic|text)(?:[/?#]|$)/,
     config: {
       // Agentic Chat uses .assistant-content for BOTH roles. The first group is the
       // user's prompt; only subsequent siblings can contain model tool calls.

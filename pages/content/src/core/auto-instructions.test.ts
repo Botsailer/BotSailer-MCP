@@ -10,6 +10,7 @@ test('new-chat pages vs open conversations', () => {
     '/new',
     '/prompts/new_chat',
     '/chat/text',
+    '/chat/classic',
     '/chat/agent',
     '/chat',
     '/?model=gpt-5'.split('?')[0],
@@ -18,6 +19,7 @@ test('new-chat pages vs open conversations', () => {
   for (const p of [
     '/chat/agent/xNeBxbs', // Venice
     '/chat/text/abCDefg',
+    '/chat/classic/abCDefg',
     '/c/68a1f0e2-1234-4abc-9def-0123456789ab', // chatgpt
     '/app/1a2b3c4d5e6f7a8b', // gemini
     '/prompts/1AbCdEfGh2IjKlMnOp', // aistudio

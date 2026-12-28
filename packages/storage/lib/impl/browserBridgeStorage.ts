@@ -85,7 +85,7 @@ export const AI_PLATFORMS: Record<AiPlatformId, AiPlatformDef> = {
   venice: {
     id: 'venice',
     label: 'Venice AI',
-    newChatUrl: 'https://venice.ai/chat/text',
+    newChatUrl: 'https://venice.ai/chat/agent',
     hostPatterns: ['venice.ai'],
   },
   t3chat: {
@@ -200,7 +200,7 @@ export const platformForUrl = (url: string): AiPlatformDef | undefined => {
     const parsed = new URL(url);
     hostname = parsed.hostname.toLowerCase();
     if (hostname === 'venice.ai' || hostname.endsWith('.venice.ai')) {
-      return parsed.origin === 'https://venice.ai' && /^\/chat\/(agent|text)(?:\/|$)/.test(parsed.pathname)
+      return parsed.origin === 'https://venice.ai' && /^\/chat\/(agent|classic|text)(?:\/|$)/.test(parsed.pathname)
         ? AI_PLATFORMS.venice
         : undefined;
     }

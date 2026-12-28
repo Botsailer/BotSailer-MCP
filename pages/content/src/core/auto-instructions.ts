@@ -10,7 +10,7 @@ const ID_SEGMENT = /^(?=.*\d)[A-Za-z0-9_-]{8,}$/;
 export function isNewChatPath(pathname: string): boolean {
   // ponytail: URL heuristic; add a per-adapter isNewChat() if a site keeps the same URL for open chats
   // Venice conversation IDs can be short and entirely alphabetic.
-  if (/^\/chat\/(?:agent|text)\/[^/]+/.test(pathname)) return false;
+  if (/^\/chat\/(?:agent|classic|text)\/[^/]+/.test(pathname)) return false;
   return !pathname.split('/').some(seg => ID_SEGMENT.test(seg) && !/^new/i.test(seg));
 }
 
