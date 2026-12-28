@@ -40,6 +40,7 @@ let changes: FileChange[] = [];
 let running: Running[] = [];
 let undoneSinceLastResult: string[] = [];
 let problem = '';
+let delivery: { text: string; send?: () => void } | undefined;
 let open = false;
 let confirming = false;
 let undoing = false;
@@ -82,6 +83,13 @@ export function trackRunning(name: string, stop: () => void): () => void {
     running = running.filter(r => r !== entry);
     refresh();
   };
+}
+
+/** Say why results have not been sent yet, with a button to send them now. */
+export function showDelivery(text?: string, send?: () => void): void {
+  if (delivery?.text === text) return;
+  delivery = text ? { text, send } : undefined;
+  refresh();
 }
 
 /** Tells the AI once about changes the user took back, so it does not rely on them. */
@@ -225,6 +233,13 @@ function render(bar: HTMLElement): void {
     row.append(last, all);
   }
   bar.replaceChildren(row);
+  if (delivery) {
+    const waiting = element('div', 'row delivery');
+    waiting.setAttribute('role', 'status');
+    waiting.append(element('span', 'text', delivery.text));
+    if (delivery.send) waiting.append(button('Send now', delivery.send, 'send-now'));
+    bar.append(waiting);
+  }
   if (problem) bar.append(element('div', 'del', problem));
   if (!open || !files.size) return;
   const list = element('ul');
@@ -237,7 +252,11 @@ function render(bar: HTMLElement): void {
 }
 
 const visible = () =>
-  changes.length > 0 || !!problem || (calls > 0 && !!autonomousId()) || running.some(r => Date.now() - r.since > 1000); // quick calls must not make it flicker
+  changes.length > 0 ||
+  !!problem ||
+  !!delivery ||
+  (calls > 0 && !!autonomousId()) ||
+  running.some(r => Date.now() - r.since > 1000); // quick calls must not make it flicker
 
 function refresh(): void {
   resetIfNewChat();

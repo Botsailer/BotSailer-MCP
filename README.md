@@ -47,7 +47,8 @@ Type **A** and press **Enter** at any request in the helper to allow it and all 
 3. On the first local operation, check the project, extension ID and request in the EXE. Within 22 seconds type **AUTO** and press **Enter** to allow subsequent local operations for this chat on this connection. **Y** approves only the current request. The old EXE only accepts **Y**.
 4. BotSailer attaches all results for the turn as text and sends them together. Enable **Send as file** to use a single text attachment where the Venice upload field is available. It waits for Send to appear even if the empty prompt shows Voice. A draft or an unsent upload holds delivery until you clear or send it. An unfinished call or missing Send button can also pause it. A call to a disabled or unknown tool returns an error to the AI, so the work continues.
 5. Autonomous opens tabs behind the chat. A tab it opened closes once the AI has read it, and the cursor returns to the message box. Tabs stay open if you opened them, switched to them yourself, or the AI clicked or typed in them.
-6. You can switch to another tab or window while it works. Keep the chat tab open. BotSailer keeps its own timing there, but Venice controls how it streams a reply in a background tab.
+6. If a result cannot be sent yet, the bar above the message box says why, for example an unsent file or draft. BotSailer keeps trying. **Send now** sends the result together with whatever is in the box.
+7. You can switch to another tab or window while it works. Keep the chat tab open. BotSailer keeps its own timing there, but Venice controls how it streams a reply in a background tab.
 
 **Only use Autonomous with trusted content.** Instructions embedded in a page or tool output could cause unwanted actions. The model can see results and act on permitted tabs. Desktop approval covers reads, edits, deletion and allowed commands, including scripts that run with your Windows account permissions.
 

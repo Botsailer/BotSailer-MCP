@@ -358,6 +358,11 @@ class InputChipManager {
     );
   }
 
+  /** Whether any of these results is still a chip, alone or next to something the user added. */
+  holdsAny(results: string[]): boolean {
+    return this.chips.some(c => c.source === 'tool-result' && results.includes(c.text));
+  }
+
   /** Take back results that were queued but never sent, so they can be queued again with newer ones. */
   dropResults(results: Iterable<string>): void {
     const dropped = new Set(results);

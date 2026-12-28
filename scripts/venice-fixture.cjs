@@ -27,8 +27,9 @@ function renderVeniceChatFixture(agent) {
   const upload = agent
     ? '<div data-testid="minds-chat-dropzone"><input type="file"></div>'
     : '<input type="file" name="attachments">';
+  // As on the live site: agent chats list waiting files, and keep a sent one in the hidden field.
   const controls = agent
-    ? '<div data-testid="minds-chat-input-actions"><button type="button">Attach</button><div><div role="progressbar" aria-valuenow="4"></div><button type="submit" data-testid="minds-chat-send-button">Send</button></div></div>'
+    ? '<div data-testid="minds-chat-input-actions"><button type="button" data-testid="minds-chat-attach-button">Attach</button><span id="files"></span><div><div role="progressbar" aria-valuenow="4"></div><button type="submit" data-testid="minds-chat-send-button">Send</button></div></div>'
     : '<div><button type="submit" aria-label="Submit chat">Send</button></div>';
   return `<!doctype html><body><main style="width:540px;margin:50px auto">
     <form id="unrelated"><textarea></textarea><button type="submit">Save</button></form>
@@ -42,7 +43,24 @@ function renderVeniceChatFixture(agent) {
       window.sent = [];
       document.addEventListener('submit', e => {
         e.preventDefault();
-        window.sent.push([e.target.id, e.target.querySelector('textarea').value]);
+        const box = e.target.querySelector('textarea');
+        // Simulate clicks that Venice ignores.
+        if (window.ignoreSends > 0) return void window.ignoreSends--;
+        window.sent.push([e.target.id, box.value]);
+        box.value = '';
+        document.querySelector('#files')?.replaceChildren();
+      });
+      document.addEventListener('change', e => {
+        const list = document.querySelector('#files');
+        if (e.target.type !== 'file' || !list) return;
+        list.replaceChildren(...Array.from(e.target.files, (file, i) => {
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.textContent = '×';
+          remove.dataset.testid = 'minds-chat-remove-attachment-file-' + (i + 1);
+          remove.setAttribute('aria-label', 'Remove attachment ' + file.name);
+          return remove;
+        }));
       });
     </script></body>`;
 }
@@ -137,12 +155,16 @@ async function openAutonomousChat(context, path = '/chat/agent/demo') {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto('https://venice.ai' + path);
+  await turnOnAutonomous(page);
+  return page;
+}
+
+async function turnOnAutonomous(page) {
   await page.locator('#chat .mcp-main-button').click();
   page.once('dialog', dialog => dialog.accept());
   await page.locator('label[for="autonomous-toggle"]').click();
   await page.locator('#autonomous-toggle:checked').waitFor({ state: 'attached' });
   await page.locator('.mcp-close-button').first().click();
-  return page;
 }
 
 module.exports = {
@@ -153,6 +175,7 @@ module.exports = {
   waitForSent,
   lastSent,
   openAutonomousChat,
+  turnOnAutonomous,
   renderVeniceChatFixture,
   launchWithSiteAccess,
 };

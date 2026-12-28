@@ -8,6 +8,7 @@ const {
   waitForSent,
   lastSent,
   openAutonomousChat,
+  turnOnAutonomous,
   launchWithSiteAccess,
 } = require('./venice-fixture.cjs');
 
@@ -195,6 +196,103 @@ test('Venice Autonomous agent loop', { concurrency: 4 }, async t => {
         await page.waitForTimeout(1500);
         assert.equal(await sentCount(page), 3);
       }
+    }),
+  );
+  cases.push(
+    t.test('sends after a file went out with the first message, before Autonomous was on', async t => {
+      const context = await launchWithSiteAccess(t, () => '');
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.goto('https://venice.ai/chat/agent');
+      await page.locator('#chat .mcp-main-button').waitFor();
+      await page
+        .locator('#chat input[type=file]')
+        .setInputFiles({ name: 'botsailer_instructions.md', mimeType: 'text/markdown', buffer: Buffer.from('x') });
+      await page.locator('#chat textarea').fill('Improve my site');
+      await page.locator('#chat button[type=submit]').click();
+      await page.evaluate(() => history.pushState({}, '', '/chat/agent/711P4IV'));
+      await addTurn(page, 'Hello');
+      await turnOnAutonomous(page);
+      await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+      await waitForSent(page, 2);
+      assert.equal(await page.locator('#chat input[type=file]').evaluate(el => el.files.length), 1);
+    }),
+  );
+
+  cases.push(
+    t.test('sends when Venice rebuilds the reply before, during or after a call', async t => {
+      const page = await openAutonomousChat(await launchWithSiteAccess(t, () => ''));
+      // Replace the last turn with a fresh copy that never held BotSailer's card.
+      const rebuild = () =>
+        page.evaluate(() => {
+          const old = [...document.querySelectorAll('[data-chat-turn-anchor]')].at(-1);
+          const copy = old.cloneNode(true);
+          copy.querySelectorAll('.function-block').forEach(el => el.remove());
+          copy.querySelectorAll('pre').forEach(el => {
+            el.removeAttribute('style');
+            el.removeAttribute('data-block-id');
+          });
+          old.replaceWith(copy);
+        });
+      let sent = 0;
+      for (const wait of ['.function-block .execute-button', '.exec-success']) {
+        await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+        await page.locator('[data-chat-turn-anchor]').last().locator(wait).first().waitFor();
+        await rebuild();
+        await waitForSent(page, ++sent);
+        assert.match(await lastSent(page), /call_id="1"/);
+      }
+      // Rebuilt while the result already waits behind a draft.
+      await page.evaluate(() => (document.querySelector('#chat textarea').value = ''));
+      await addTurn(page, block('tool_lookup', 1, { query: 'draft' }));
+      await page.locator('#chat textarea').fill('Private draft');
+      await page.locator('#chat #mcp-input-chips-host .chip').waitFor();
+      await rebuild();
+      await page.locator('#botsailer-work-summary .delivery', { hasText: 'draft' }).waitFor();
+      await page.locator('#chat textarea').fill('');
+      await waitForSent(page, ++sent);
+      await page.waitForTimeout(2000);
+      assert.equal(await sentCount(page), sent);
+    }),
+  );
+
+  cases.push(
+    t.test('retries ignored clicks, skips calls that never start and offers Send now', async t => {
+      const page = await openAutonomousChat(await launchWithSiteAccess(t, () => ''));
+      await page.evaluate(() => (window.ignoreSends = 1));
+      await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+      await waitForSent(page, 1);
+      await page.waitForTimeout(1500);
+      assert.equal(await sentCount(page), 1);
+
+      // An empty placeholder after the reply does not mean the chat moved on.
+      await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+      await page.evaluate(() => {
+        const empty = document.createElement('div');
+        empty.dataset.chatTurnAnchor = 'true';
+        [...document.querySelectorAll('[data-chat-turn-anchor]')].at(-1).after(empty);
+      });
+      await waitForSent(page, 2);
+      await page.evaluate(() => [...document.querySelectorAll('[data-chat-turn-anchor]')].at(-1).remove());
+
+      // A card nobody will run must not hold back the finished one forever.
+      await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+      await page.evaluate(() => {
+        const idle = document.createElement('div');
+        idle.className = 'function-results-panel';
+        idle.dataset.callId = '9';
+        [...document.querySelectorAll('[data-chat-turn-anchor]')].at(-1).append(idle);
+      });
+      await page.waitForFunction(() => window.sent.length === 3, undefined, { timeout: 20000 });
+
+      // The user can send the result along with a draft.
+      await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+      await page.locator('#chat textarea').fill('My note');
+      await page.locator('#botsailer-work-summary .send-now').click();
+      await waitForSent(page, 4);
+      assert.match(await lastSent(page), /^My note[^]*call_id="1"/);
+      await page.waitForTimeout(1500);
+      assert.equal(await sentCount(page), 4);
     }),
   );
   await Promise.all(cases);

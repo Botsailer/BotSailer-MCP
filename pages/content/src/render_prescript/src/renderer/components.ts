@@ -1,4 +1,4 @@
-import { sameChat, scopeSignature } from '../../../core/venice-turn';
+import { rememberPlace, sameChat, scopeSignature } from '../../../core/venice-turn';
 import { CONFIG } from '../core/config';
 import { safelySetContent, scheduleWork } from '../utils/index';
 import { storeExecutedFunction, generateContentSignature } from '../mcpexecute/storage';
@@ -482,6 +482,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
       return;
     }
     const requestPath = location.pathname;
+    rememberPlace(resultsPanel);
     // Batch button state changes
     executeButton.disabled = true;
     buttonText.style.display = 'none';

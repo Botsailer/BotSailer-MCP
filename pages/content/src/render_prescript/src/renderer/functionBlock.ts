@@ -1185,12 +1185,16 @@ const AutoExecutionUtils = {
               .then(async () => {
                 try {
                   const source = blockToSettle._mcpSource;
+                  // The site rebuilt this reply before the call could run. Find its new card.
+                  if (!source?.isConnected && !blockToSettle.matches('.exec-running,.exec-success,.exec-error'))
+                    return setupAutoExecution();
                   if (
                     !source?.isConnected ||
                     !mayAutoRun(functionDetails.functionName, source) ||
                     blockToSettle.matches('.exec-running,.exec-success,.exec-error')
                   )
                     return;
+                  executionTracker.cleanupBlock(blockId);
                   telemetry('auto_execute');
                   executeAutomatically(executeButton, autonomousId());
                   // A card that is waiting for a real click did not start: don't hold up the queue.
@@ -1203,7 +1207,6 @@ const AutoExecutionUtils = {
               .finally(() => {
                 (window as any).__mcpExecPending = Math.max(0, ((window as any).__mcpExecPending || 1) - 1);
               });
-            executionTracker.cleanupBlock(blockId);
           } else {
             logger.debug(`Auto-execute: Execute button not found (attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS})`);
             if (attempts < MAX_AUTO_EXECUTE_ATTEMPTS) {
@@ -1222,8 +1225,10 @@ const AutoExecutionUtils = {
   },
 
   findReplacementBlock: (functionDetails: any): HTMLDivElement | null => {
-    const potentialBlocks = document.querySelectorAll<HTMLDivElement>('.function-block');
+    // Newest first: earlier replies can hold a call with the same name and ID.
+    const potentialBlocks = Array.from(document.querySelectorAll<HTMLDivElement>('.function-block')).reverse();
     for (const block of potentialBlocks) {
+      if (!block._mcpSource?.isConnected || !isCurrentTurn(block._mcpSource)) continue;
       // Match on the rendered (format-normalised) name + call-id instead of re-parsing the raw
       // body with an XML-only <invoke> regex. That regex never matched JSON/JSONL (compact-mode)
       // blocks, so when the page re-rendered a compact block during the auto-execute delay the
