@@ -2,7 +2,7 @@
 
 **1.0.0** · **botsailer** · 27 December 2026 · [MIT](LICENSE)
 
-BotSailer lets you search the web, inspect a project, preview a change and run a build from an AI chat. It works with [Venice Agent](https://venice.ai/chat/agent), [Venice Classic](https://venice.ai/chat/text), [DeepSeek](https://chat.deepseek.com/) and [other supported chats](chrome-extension/manifest.ts).
+BotSailer lets you search the web, inspect a project, preview a change and run a build from an AI chat. It works with [Venice Agent](https://venice.ai/chat/agent), [Venice Classic](https://venice.ai/chat/classic), [DeepSeek](https://chat.deepseek.com/) and [other supported chats](chrome-extension/manifest.ts).
 
 | What you want to do | What you need |
 | --- | --- |
@@ -45,7 +45,7 @@ Type **A** and press **Enter** at any request in the helper to allow it and all 
 1. Update both the extension and the EXE. Reload the extension, refresh Venice and open a trusted chat.
 2. In **Tools**, enable **Autonomous** and confirm. This temporarily enables automatic execution and delivery for new calls in this chat, including Bing searches and permitted browser actions. Browser permissions, disabled tools, blocked sites and desktop command limits still apply.
 3. On the first local operation, check the project, extension ID and request in the EXE. Within 22 seconds type **AUTO** and press **Enter** to allow subsequent local operations for this chat on this connection. **Y** approves only the current request. The old EXE only accepts **Y**.
-4. BotSailer attaches all results for the turn as text and sends them together. Enable **Send as file** to use a single text attachment where the Venice upload field is available. It waits for Send to appear even if the empty prompt shows Voice. A draft or an unsent upload holds delivery until you clear or send it. An unfinished call or missing Send button can also pause it. A call to a disabled or unknown tool returns an error to the AI, so the work continues.
+4. BotSailer waits for every call in a reply, then sends all the results together in one message. Enable **Send as file** to use a single text attachment where the Venice upload field is available. It waits for Send to appear even if the empty prompt shows Voice. A draft or an unsent upload holds delivery until you clear or send it. An unfinished call or missing Send button can also pause it. A call to a disabled or unknown tool returns an error to the AI, so the work continues.
 5. Autonomous opens tabs behind the chat. A tab it opened closes once the AI has read it, and the cursor returns to the message box. Tabs stay open if you opened them, switched to them yourself, or the AI clicked or typed in them.
 6. If a result cannot be sent yet, the bar above the message box says why, for example an unsent file or draft. BotSailer keeps trying. **Send now** sends the result together with whatever is in the box.
 7. You can switch to another tab or window while it works. Keep the chat tab open. BotSailer keeps its own timing there, but Venice controls how it streams a reply in a background tab.

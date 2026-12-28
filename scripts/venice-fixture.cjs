@@ -59,6 +59,7 @@ function renderVeniceChatFixture(agent) {
           remove.textContent = '×';
           remove.dataset.testid = 'minds-chat-remove-attachment-file-' + (i + 1);
           remove.setAttribute('aria-label', 'Remove attachment ' + file.name);
+          remove.onclick = () => remove.remove();
           return remove;
         }));
       });

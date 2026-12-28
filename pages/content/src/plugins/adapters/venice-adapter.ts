@@ -1,5 +1,5 @@
 import { attachResultsAsFile, autonomousId, onChatNavigation, stopAutonomous } from '../../core/autonomous';
-import { showDelivery } from '../../services/work-summary';
+import { plural, showDelivery } from '../../services/work-summary';
 import { pause, pollPause } from '../../core/pause';
 import { findTurn, isCurrentTurn, lastTurn, placeOf, sameChat, type CallPlace } from '../../core/venice-turn';
 import { createElement } from 'react';
@@ -44,17 +44,22 @@ interface Delivery {
   changed: number;
   /** When something other than a running call or the AI's own answer started holding this up. */
   idle: number;
+  /** The reply's length when it last grew, and when that was. */
+  grew: { length: number; at: number };
   gone: number;
   /** The results as they were put into the message box, and when. */
   queued?: { results: string[]; at: number };
   attachment?: { file: File; note: string };
   noFile?: boolean;
+  /** What was already in the message box when another result arrived. It must be replaced, not sent. */
+  outdated?: { text: string; file?: File };
   failures: number;
   retryAt: number;
 }
 
 const expectedText = (results: string[]) => '---\n' + results.join('\n\n').replace(/\r\n?/g, '\n').trim();
-const callKey = (panel: Element) => panel.getAttribute('data-call-id') + ' ' + panel.getAttribute('data-function-name');
+const callKey = (panel: Element) =>
+  ['data-call-id', 'data-function-name', 'data-call-signature'].map(name => panel.getAttribute(name)).join(' ');
 
 type InsertOptions = Parameters<NonNullable<AdapterPlugin['insertText']>>[1];
 
@@ -140,6 +145,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
         items: new Map(),
         changed: 0,
         idle: 0,
+        grew: { length: -1, at: 0 },
         gone: 0,
         failures: 0,
         retryAt: 0,
@@ -151,8 +157,12 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     current.items.set(panel, result);
     current.changed = Date.now();
     current.idle = current.failures = current.retryAt = 0;
-    if (current.queued) inputChips.dropResults(current.queued.results);
-    current.queued = undefined;
+    if (current.queued) {
+      inputChips.dropResults(current.queued.results);
+      const { attachment } = current;
+      current.outdated = { text: attachment?.note ?? expectedText(current.queued.results), file: attachment?.file };
+    }
+    current.queued = current.attachment = undefined;
     if (this.delivery === current) return;
     this.delivery = current;
     void this.deliver(current);
@@ -207,8 +217,15 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     const input = this.findPromptTextarea();
     if (!input?.form) return 'Waiting for the message box…';
 
+    if (d.outdated) {
+      this.clearOutdated(input, d.outdated);
+      d.outdated = undefined;
+    }
+
     if (!d.queued) {
       // An empty Venice prompt can show Voice instead of Send.
+      const length = turn.textContent?.length ?? 0;
+      if (length !== d.grew.length || generating(input.form)) d.grew = { length, at: Date.now() };
       if (generating(input.form)) {
         d.idle = 0;
         return 'Waiting for the AI to finish its reply…';
@@ -224,6 +241,8 @@ export class VeniceAdapter extends BaseAdapterPlugin {
           (el.classList.contains('function-loading') ||
             !(d.items.has(el) || this.delivered.has(el) || answered.has(callKey(el)))),
       );
+      // The last call can appear just after Venice stops answering. Wait until the reply has settled.
+      if (Date.now() - d.grew.at < 1200) return false;
       if (open) {
         d.idle ||= Date.now();
         // Nobody presses Run in Autonomous, so a call that never starts must not hold back the others.
@@ -268,6 +287,19 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     return false;
   }
 
+  /** Take BotSailer's own earlier text and file back out. Anything the user changed stays. */
+  private clearOutdated(input: HTMLTextAreaElement, { text, file }: NonNullable<Delivery['outdated']>): void {
+    if (input.value.trim() === text) {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '');
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+    }
+    if (!file || !input.form) return;
+    for (const button of input.form.querySelectorAll<HTMLButtonElement>(ATTACHED))
+      if (button.getAttribute('aria-label')?.includes(file.name)) button.click();
+    for (const field of input.form.querySelectorAll<HTMLInputElement>('input[type=file]'))
+      if (field.files?.[0] === file) field.files = new DataTransfer().files;
+  }
+
   private markDelivered(d: Delivery): void {
     const answered = new Set(Array.from(d.items.keys(), callKey));
     d.items.forEach((_, panel) => this.delivered.add(panel));
@@ -285,7 +317,10 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     if (attachResultsAsFile() && !d.noFile && !input.value && !inputChips.hasPending() && this.canSendResults(input)) {
       const file = new File([results.join('\n\n')], 'BotSailer-' + Date.now() + '.txt', { type: 'text/plain' });
       if (await this.attachFile(file)) {
-        d.attachment = { file, note: 'Continue with the tool results attached in ' + file.name + '.' };
+        d.attachment = {
+          file,
+          note: `Continue with the ${plural(results.length, 'tool result')} attached in ${file.name}.`,
+        };
         d.queued = { results, at: Date.now() };
         return false;
       }

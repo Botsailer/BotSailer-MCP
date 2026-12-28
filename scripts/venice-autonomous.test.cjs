@@ -295,5 +295,83 @@ test('Venice Autonomous agent loop', { concurrency: 4 }, async t => {
       assert.equal(await sentCount(page), 4);
     }),
   );
+  cases.push(
+    t.test('works in a new Classic chat', async t => {
+      const page = await openAutonomousChat(await launchWithSiteAccess(t, () => ''), '/chat/classic');
+      await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+      await waitForSent(page, 1);
+      await page.evaluate(() => history.pushState({}, '', '/chat/classic/abCDefg'));
+      await addTurn(page, block('tool_lookup', 1, { query: '*' }));
+      await waitForSent(page, 2);
+    }),
+  );
+  cases.push(
+    t.test('sends every result of a reply together, also for late calls and repeated IDs', async t => {
+      const page = await openAutonomousChat(await launchWithSiteAccess(t, () => ''));
+      const count = async () => (await lastSent(page)).match(/<function_result /g).length;
+      const button = page.locator('#chat button[type=submit]');
+      const lookup = (id, query) => block('tool_lookup', id, { query });
+      let sent = 0;
+      // The second call appears just after the site stops answering.
+      for (const id of [1, 2]) {
+        await button.evaluate(b => b.setAttribute('aria-label', 'Stop generating'));
+        await addTurn(page, lookup(1, '*'));
+        await page.locator('.exec-success').last().waitFor();
+        await page.waitForTimeout(1500);
+        await page.evaluate(
+          text => {
+            document.querySelector('#chat button[type=submit]').setAttribute('aria-label', 'Send');
+            setTimeout(() => {
+              const pre = document.createElement('pre');
+              pre.textContent = text;
+              [...document.querySelectorAll('[data-chat-turn-anchor]')]
+                .at(-1)
+                .firstElementChild.lastElementChild.append(pre);
+            }, 300);
+          },
+          lookup(id, 'tab'),
+        );
+        await waitForSent(page, ++sent);
+        assert.equal(await count(), 2);
+      }
+      await page.locator('#chat .mcp-main-button').click();
+      await page.locator('label[for="file-results-toggle"]').click();
+      await page.locator('.mcp-close-button').first().click();
+      await addTurn(page, [lookup(1, '*'), lookup(1, 'tab')].join('\n'));
+      await waitForSent(page, ++sent);
+      assert.match(await lastSent(page), /^Continue with the 2 tool results attached in BotSailer-\d+\.txt\.$/);
+      const file = await page.locator('#chat input[type=file]').evaluate(el => el.files[0].text());
+      assert.equal(file.match(/<function_result /g).length, 2);
+
+      // Another result arrives while the first one already sits in the message box.
+      const add = text =>
+        page.evaluate(text => {
+          const pre = document.createElement('pre');
+          pre.textContent = text;
+          [...document.querySelectorAll('[data-chat-turn-anchor]')]
+            .at(-1)
+            .firstElementChild.lastElementChild.append(pre);
+        }, text);
+      for (const asFile of [true, false]) {
+        await button.evaluate(b => (b.disabled = true));
+        await addTurn(page, lookup(1, '*'));
+        await page.waitForFunction(() => document.querySelector('#chat textarea').value);
+        await add(lookup(2, 'tab'));
+        await page.waitForFunction(
+          asFile => document.querySelector('#chat textarea').value.includes(asFile ? '2 tool results' : 'call_id="2"'),
+          asFile,
+        );
+        assert.equal(await sentCount(page), sent);
+        if (asFile) assert.equal(await page.locator('#files button').count(), 1);
+        await button.evaluate(b => (b.disabled = false));
+        await waitForSent(page, ++sent);
+        if (asFile) {
+          await page.locator('#chat .mcp-main-button').click();
+          await page.locator('label[for="file-results-toggle"]').click();
+          await page.locator('.mcp-close-button').first().click();
+        } else assert.equal(await count(), 2);
+      }
+    }),
+  );
   await Promise.all(cases);
 });

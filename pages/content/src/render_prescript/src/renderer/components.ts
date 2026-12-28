@@ -457,6 +457,9 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
       },
     }) as HTMLDivElement);
 
+  // The AI can give two calls the same ID. This tells them apart, also after the site rebuilds the reply.
+  resultsPanel.dataset.callSignature = contentSignature;
+
   // Create optimized loading indicator
   const loadingIndicator = createOptimizedElement('div', {
     className: 'function-results-loading',
