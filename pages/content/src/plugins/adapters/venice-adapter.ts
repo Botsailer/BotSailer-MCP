@@ -1,5 +1,6 @@
 import { attachResultsAsFile, autonomousId, onChatNavigation, stopAutonomous } from '../../core/autonomous';
-import { isCurrentTurn, veniceTurn } from '../../core/venice-turn';
+import { pause, pollPause } from '../../core/pause';
+import { isCurrentTurn, lastTurn, sameChat, veniceTurn } from '../../core/venice-turn';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { platformForUrl } from '@extension/storage';
@@ -7,12 +8,14 @@ import { BaseAdapterPlugin } from './base-adapter';
 import type { AdapterCapability, AdapterPlugin, ChipAnchors } from '../plugin-types';
 import { inputChips } from '../../services/input-chips';
 import { useUIStore } from '../../stores/ui.store';
+import { failUnfinishedCall } from '../../render_prescript/src/renderer/components';
 import { MCPPopover } from '../../components/mcpPopover/mcpPopover';
 
 const PROMPT = 'form textarea[name="prompt-textarea"]:not([aria-hidden="true"])';
 const SEND =
   'button:is([aria-label="Submit chat" i],[aria-label="Send message" i],[aria-label="Send" i],[data-testid="minds-chat-send-button"]):not([aria-label*="stop" i],[aria-label*="voice" i],[aria-label*="record" i])';
 const STOP = 'button:is([aria-label*="stop" i],[data-testid*="stop" i])';
+const USER_MESSAGE = '[data-testid="user-message"],[role="group"]';
 const generating = (form: HTMLFormElement) =>
   Array.from(form.querySelectorAll(STOP)).some(el => el.getClientRects().length);
 
@@ -29,6 +32,15 @@ const toggles = {
   setAutoExecute() {},
   updateUI() {},
 };
+
+interface Batch {
+  automation?: string;
+  turn: Element;
+  path: string;
+  items: Map<Element, string>;
+  wake: number;
+  deadline: number;
+}
 
 type InsertOptions = Parameters<NonNullable<AdapterPlugin['insertText']>>[1];
 
@@ -49,22 +61,55 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   private mount?: { host: HTMLElement; root: Root };
   private submitting = false;
   private path = '';
-  private batch?: {
-    automation?: string;
-    turn: Element;
-    path: string;
-    items: Map<Element, string>;
-    timer: number;
-    deadline: number;
-  };
+  private batch?: Batch;
+  // Results that reached the composer but were not sent, and panels whose results were.
+  private unsent?: { turn: Element; items: Map<Element, string> };
+  private readonly delivered = new WeakSet<Element>();
+  // Files in the upload field when the user or BotSailer pressed Send, with the last turn at that time.
+  private readonly submittedFiles = new Map<File, Element | undefined>();
+
+  // The reply the user stopped in Venice itself, and how many calls in a row were cut off.
+  private stoppedTurn?: Element;
+  private cutOff = 0;
+  private watching = false;
+
+  /** A reply can end in the middle of a call. Without an answer its card would spin forever. */
+  private async watchUnfinished(): Promise<void> {
+    if (this.watching || !document.querySelector('.function-block.function-loading')) return;
+    this.watching = true;
+    let text: string | null | undefined;
+    let since = Date.now();
+    try {
+      while (this.observer) {
+        const turn = lastTurn();
+        const cards = turn?.querySelectorAll<HTMLElement>('.function-block.function-loading') ?? [];
+        if (!turn || !cards.length) return;
+        const form = this.findPromptTextarea()?.form;
+        if (turn.textContent !== text || !form || generating(form)) {
+          text = turn.textContent;
+          since = Date.now();
+        } else if (Date.now() - since > 8000) {
+          this.cutOff++;
+          // Do not restart a reply the user stopped, or repeat a call that never gets through.
+          const report = turn !== this.stoppedTurn && this.cutOff <= 3;
+          for (const card of cards)
+            failUnfinishedCall(card, report && isCurrentTurn(card._mcpSource ?? card) && !card.closest(USER_MESSAGE));
+          return;
+        }
+        await pollPause(1000);
+      }
+    } finally {
+      this.watching = false;
+    }
+  }
 
   private cancelBatch(): void {
-    if (this.batch) window.clearTimeout(this.batch.timer);
     this.batch = undefined;
   }
 
   // Group a complete assistant turn, including slow or approval-gated calls.
   queueToolResult(panel: Element, result: string): void {
+    if (!panel.classList.contains('unfinished')) this.cutOff = 0;
     const turn = veniceTurn(panel);
     const { mcpEnabled, preferences } = useUIStore.getState();
     const automation = autonomousId();
@@ -74,90 +119,131 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       turn,
       automation,
       path: location.pathname,
-      items: new Map<Element, string>(),
-      timer: 0,
+      items: new Map(this.unsent?.turn === turn ? this.unsent.items : []),
+      wake: 0,
       deadline: 0,
     });
-    window.clearTimeout(batch.timer);
     batch.items.set(panel, result);
     batch.deadline = Date.now() + 90000;
-    const complete = async () => {
-      if (batch !== this.batch) return;
-      const current = useUIStore.getState();
-      if (
-        !current.mcpEnabled ||
-        automation !== autonomousId() ||
-        (!automation && !current.preferences.autoInsert) ||
-        batch.path !== location.pathname ||
-        !isCurrentTurn(turn) ||
-        Date.now() > batch.deadline
-      ) {
-        this.cancelBatch();
-        return;
-      }
-      const panels = Array.from(turn.querySelectorAll('.function-results-panel[data-call-id]'));
-      const input = this.findPromptTextarea();
-      const busy =
-        !input ||
-        !!turn.querySelector('.function-loading,.exec-running') ||
-        !!(window as any).__mcpExecPending ||
-        panels.some(p => !batch.items.has(p)) ||
-        // An empty Venice prompt can show Voice instead of Send.
-        !input.form ||
-        generating(input.form);
-      if (busy) {
-        batch.timer = window.setTimeout(complete, 250);
-        return;
-      }
-      if (!panels.length || panels.length !== batch.items.size) {
-        this.cancelBatch();
-        return;
-      }
-      const results = panels.map(p => batch.items.get(p)!);
-      this.cancelBatch();
-      if (attachResultsAsFile() && !input.value && !inputChips.hasPending() && this.canSendResults(input)) {
-        const file = new File([results.join('\n\n')], 'BotSailer-' + Date.now() + '.txt', { type: 'text/plain' });
-        if (await this.attachFile(file)) {
-          if (
-            this.findPromptTextarea() !== input ||
-            input.value ||
-            !isCurrentTurn(turn) ||
-            autonomousId() !== automation ||
-            !attachResultsAsFile() ||
-            inputChips.hasPending()
-          )
-            return;
-          const note = 'Continue with the tool results attached in ' + file.name + '.';
-          if (await this.insertText(note, { raw: true, targetElement: input })) {
-            await this.submitForm(
-              { formElement: input.form! },
-              { results, turn, automation, attachment: { file, note } },
-            );
-          }
-          return;
-        }
-      }
-      for (const text of results) {
-        if (!inputChips.tryCapture(this, text, { source: 'tool-result' })) return;
-      }
-      if (!automation && !current.preferences.autoSubmit) return;
-      const delay = current.preferences.autoSubmitDelay * 1000;
-      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-      if (
-        this.batch ||
-        !isCurrentTurn(turn) ||
-        batch.path !== location.pathname ||
-        this.findPromptTextarea() !== input ||
-        input.value ||
-        automation !== autonomousId() ||
-        !this.canSendResults(input) ||
-        !inputChips.matchesResults(this, results)
-      )
-        return;
-      await this.submitForm({ formElement: input.form! }, { results, turn, automation });
-    };
-    batch.timer = window.setTimeout(complete, 650 + preferences.autoInsertDelay * 1000);
+    this.wakeBatch(batch, pause(650 + preferences.autoInsertDelay * 1000));
   }
+
+  /** Only the latest wait may continue the batch, so each new result restarts the quiet period. */
+  private wakeBatch(batch: Batch, wait: Promise<void>): void {
+    const wake = ++batch.wake;
+    void wait.then(() => {
+      if (batch === this.batch && wake === batch.wake) return this.completeBatch(batch);
+      return undefined;
+    });
+  }
+
+  private async completeBatch(batch: Batch): Promise<void> {
+    const { turn, automation } = batch;
+    const current = useUIStore.getState();
+    if (
+      !current.mcpEnabled ||
+      automation !== autonomousId() ||
+      (!automation && !current.preferences.autoInsert) ||
+      !sameChat(batch.path) ||
+      !isCurrentTurn(turn) ||
+      // Autonomous waits as long as this turn lasts. A long answer must not end the loop.
+      (!automation && Date.now() > batch.deadline)
+    ) {
+      this.cancelBatch();
+      return;
+    }
+    const panels = Array.from(turn.querySelectorAll('.function-results-panel[data-call-id]'));
+    const input = this.findPromptTextarea();
+    const busy =
+      !input ||
+      !!turn.querySelector('.function-loading,.exec-running') ||
+      !!(window as any).__mcpExecPending ||
+      panels.some(p => !batch.items.has(p) && !this.delivered.has(p)) ||
+      // An empty Venice prompt can show Voice instead of Send.
+      !input.form ||
+      generating(input.form);
+    if (busy) {
+      this.wakeBatch(batch, pollPause(250));
+      return;
+    }
+    const ready = panels.filter(p => batch.items.has(p));
+    if (!ready.length || ready.length !== batch.items.size) {
+      this.cancelBatch();
+      return;
+    }
+    const results = ready.map(p => batch.items.get(p)!);
+    const sent = () => {
+      ready.forEach(p => this.delivered.add(p));
+      this.unsent = undefined;
+    };
+    this.cancelBatch();
+    if (this.unsent) inputChips.dropResults(this.unsent.items.values());
+    this.unsent = { turn, items: batch.items };
+    if (attachResultsAsFile() && !input.value && !inputChips.hasPending() && this.canSendResults(input)) {
+      const file = new File([results.join('\n\n')], 'BotSailer-' + Date.now() + '.txt', { type: 'text/plain' });
+      if (await this.attachFile(file)) {
+        if (
+          this.findPromptTextarea() !== input ||
+          input.value ||
+          !isCurrentTurn(turn) ||
+          autonomousId() !== automation ||
+          !attachResultsAsFile() ||
+          inputChips.hasPending()
+        )
+          return;
+        const note = 'Continue with the tool results attached in ' + file.name + '.';
+        if (
+          (await this.insertText(note, { raw: true, targetElement: input })) &&
+          (await this.submitForm(
+            { formElement: input.form! },
+            { results, turn, automation, attachment: { file, note } },
+          ))
+        )
+          sent();
+        return;
+      }
+    }
+    for (const text of results) {
+      if (!inputChips.tryCapture(this, text, { source: 'tool-result' })) return;
+    }
+    if (!automation && !current.preferences.autoSubmit) return;
+    const delay = current.preferences.autoSubmitDelay * 1000;
+    if (delay) await pause(delay);
+    // Autonomous holds the results while the user has a draft or upload, then sends them once it is gone.
+    while (
+      !this.batch &&
+      isCurrentTurn(turn) &&
+      sameChat(batch.path) &&
+      automation === autonomousId() &&
+      inputChips.matchesResults(this, results)
+    ) {
+      const box = this.findPromptTextarea();
+      if (box && !box.value && this.canSendResults(box)) {
+        if (await this.submitForm({ formElement: box.form! }, { results, turn, automation })) return sent();
+      }
+      if (!automation) return;
+      await pollPause(500);
+    }
+  }
+
+  // Venice can leave a file in its upload field after sending it.
+  private wasSent(file: File): boolean {
+    return this.submittedFiles.has(file) && this.submittedFiles.get(file) !== lastTurn();
+  }
+
+  // Runs before the site handles the click or key. The files count as sent once a new turn appears.
+  private readonly noteSubmit = (e: Event): void => {
+    const input = this.findPromptTextarea();
+    if (!input?.form || !(e.target instanceof Element)) return;
+    if (e.isTrusted && e.type === 'click' && input.form.contains(e.target.closest(STOP))) this.stoppedTurn = lastTurn();
+    const sends =
+      e instanceof KeyboardEvent
+        ? e.isTrusted && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === input
+        : input.form.contains(e.target.closest(SEND));
+    if (!sends) return;
+    for (const field of input.form.querySelectorAll<HTMLInputElement>('input[type=file]'))
+      for (const file of field.files ?? []) if (!this.wasSent(file)) this.submittedFiles.set(file, lastTurn());
+  };
 
   private canSendResults(input: HTMLTextAreaElement, ownFile?: File): boolean {
     const { mcpEnabled, preferences } = useUIStore.getState();
@@ -167,7 +253,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       !!input.form &&
       !generating(input.form) &&
       !Array.from(input.form.querySelectorAll<HTMLInputElement>('input[type=file]')).some(field =>
-        Array.from(field.files ?? []).some(file => file !== ownFile),
+        Array.from(field.files ?? []).some(file => file !== ownFile && !this.wasSent(file)),
       )
     );
   }
@@ -218,14 +304,14 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     try {
       await inputChips.flushBeforeSubmit(this);
       const attachment = automatic?.attachment;
-      if (attachment) await new Promise(resolve => setTimeout(resolve, 400));
+      if (attachment) await pause(400);
       const expected =
         attachment?.note ?? (automatic && '---\n' + automatic.results.join('\n\n').replace(/\r\n?/g, '\n').trim());
       // React mounts and enables Send asynchronously after receiving the prompt.
-      const deadline = Date.now() + (attachment ? 15000 : 5000);
+      const deadline = Date.now() + (automatic?.automation ? 60000 : attachment ? 15000 : 5000);
       do {
         if (
-          location.pathname !== path ||
+          !sameChat(path) ||
           this.findPromptTextarea() !== input ||
           input.form !== form ||
           !input.value.trim() ||
@@ -262,9 +348,13 @@ export class VeniceAdapter extends BaseAdapterPlugin {
         );
         if (button && attached && !uploading) {
           button.click();
+          // Leave the cursor in the message box unless the user is somewhere else on the page.
+          const focused = document.activeElement;
+          if (automatic && (!focused || focused === document.body || form.contains(focused)))
+            input.focus({ preventScroll: true });
           return true;
         }
-        await new Promise(resolve => setTimeout(resolve, 100));
+        await pollPause(100);
       } while (Date.now() < deadline);
       return false;
     } finally {
@@ -291,15 +381,23 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     this.path = location.pathname;
     this.observer = new MutationObserver(() => this.syncComposerPopover());
     this.observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener('click', this.noteSubmit, true);
+    document.addEventListener('keydown', this.noteSubmit, true);
     this.syncComposerPopover();
   }
 
   private syncComposerPopover(): void {
+    void this.watchUnfinished();
     if (this.path !== location.pathname) {
-      this.cancelBatch();
-      onChatNavigation(this.path);
+      const autonomous = onChatNavigation(this.path);
+      // A new chat gets its URL after the first message. Keep results that are already on their way.
+      if (!autonomous && !(this.batch && sameChat(this.path))) {
+        this.cancelBatch();
+        this.unsent = undefined;
+        this.submittedFiles.clear();
+        inputChips.teardown();
+      }
       this.path = location.pathname;
-      inputChips.teardown();
     }
     if (this.mount?.host.isConnected && this.isSupported()) return;
     this.removeComposerPopover();
@@ -328,6 +426,8 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     this.cancelBatch();
     this.observer?.disconnect();
     this.observer = undefined;
+    document.removeEventListener('click', this.noteSubmit, true);
+    document.removeEventListener('keydown', this.noteSubmit, true);
     this.removeComposerPopover();
     inputChips.teardown();
     await super.deactivate();

@@ -1,4 +1,5 @@
 import { extractBingResults, buildBingSearchUrl } from './bing-search';
+import { closeForChat, keepOpen, markFocused, openForChat } from './autonomous-tabs';
 /**
  * Virtual "browser" tool server. Exposes browser_* tools that appear in the
  * sidebar / instruction prompt like real MCP tools but execute locally in the
@@ -70,7 +71,7 @@ const READ_TOOLS: BrowserTool[] = [
   ),
   defineBrowserTool(
     'browser_read_tab',
-    'Read the readable text content of an open browser tab. Pass the tabId from browser_list_tabs. Optional "mode": "article" (main readable content, default) or "full_text" (whole page text). Optional "maxChars" caps the returned length (default 20000); the result notes whether it was truncated. Optional "include_links" inlines hyperlink URLs as [text](url) (default true).',
+    'Read the readable text content of an open browser tab. Pass the tabId from browser_list_tabs. Optional "mode": "article" (main readable content, default) or "full_text" (whole page text). Optional "maxChars" caps the returned length (default 20000); the result notes whether it was truncated. Optional "include_links" inlines hyperlink URLs as [text](url) (default true). In Autonomous, a tab you opened closes after this read unless you clicked or typed in it. Pass "keep_open": true to use it again.',
     {
       type: 'object',
       properties: {
@@ -78,6 +79,7 @@ const READ_TOOLS: BrowserTool[] = [
         mode: { type: 'string', enum: ['article', 'full_text'], description: 'Extraction mode.' },
         maxChars: { type: 'number', description: 'Maximum characters of content to return.' },
         include_links: { type: 'boolean', description: 'Inline hyperlink URLs as [text](url). Default true.' },
+        keep_open: { type: 'boolean', description: 'Autonomous only: leave a tab you opened open after reading it.' },
       },
       required: ['tabId'],
       additionalProperties: false,
@@ -133,7 +135,7 @@ const READ_TOOLS: BrowserTool[] = [
 const ACT_TOOLS: BrowserTool[] = [
   defineBrowserTool(
     'browser_open_tab',
-    'Open a new browser tab at an http/https URL. Optional "background": true opens it without switching to it. Returns {tabId, url}.',
+    'Open a new browser tab at an http/https URL. Optional "background": true opens it without switching to it (the default in Autonomous). Returns {tabId, url}. Close it with browser_close_tab when you are done, unless reading it already did.',
     {
       type: 'object',
       properties: {
@@ -379,6 +381,9 @@ export async function dispatchBrowserTool(
   sender: chrome.runtime.MessageSender,
   /** browser_interact_tab: the labels the card showed, by 0-based step position. */
   expectedLabels?: Record<string, string>,
+  /** The call belongs to an Autonomous session the caller has verified. */
+  autonomous = false,
+  signal?: AbortSignal,
 ) {
   try {
     const settings = await browserBridgeStorage.get();
@@ -397,6 +402,7 @@ export async function dispatchBrowserTool(
 
     const denylist = settings.domainDenylist;
     const callerTabId = sender.tab?.id;
+    const chat = autonomous && callerTabId != null ? sender.tab : undefined;
 
     const run = async () => {
       switch (toolName) {
@@ -409,7 +415,9 @@ export async function dispatchBrowserTool(
           if (!(await canAccess(url.href)))
             return { ...siteResult('Allow access to www.bing.com for web search.', url), isError: true };
 
-          const tab = await chrome.tabs.create({ url: url.href, active: false });
+          const tab = chat
+            ? await openForChat(chat, url.href, false)
+            : await chrome.tabs.create({ url: url.href, active: false });
           if (tab.id == null) return textResult('Could not open the search tab.');
           const tabId = tab.id;
           const loaded = await waitForTabLoad(tabId);
@@ -423,12 +431,13 @@ export async function dispatchBrowserTool(
           });
           if (!data?.result?.length)
             return textResult('Could not find results. Review the Bing tab for a challenge or no matches.');
-          return textResult(JSON.stringify({ query, tabId, results: data.result }));
+          const closed = !!chat && (await closeForChat(chat, tabId));
+          return textResult(JSON.stringify({ query, ...(closed ? {} : { tabId }), results: data.result }));
         }
         case 'browser_list_tabs':
           return await listTabs(denylist);
         case 'browser_read_tab':
-          return await readTab(args);
+          return await readTab(args, chat);
         case 'browser_snapshot_tab':
           return await snapshotTab(args, denylist);
         case 'browser_get_selection':
@@ -436,15 +445,15 @@ export async function dispatchBrowserTool(
         case 'browser_wait':
           return await waitTab(args, denylist);
         case 'browser_interact_tab':
-          return await interactTab(args, denylist, callerTabId, expectedLabels);
+          return await interactTab(args, denylist, callerTabId, expectedLabels, chat, signal);
         case 'browser_open_tab':
-          return await openTab(args, denylist);
+          return await openTab(args, denylist, chat);
         case 'browser_navigate':
           return await navigate(args, denylist, callerTabId);
         case 'browser_focus_tab':
-          return await focusTab(args, denylist);
+          return await focusTab(args, denylist, chat);
         case 'browser_close_tab':
-          return await closeTab(args, denylist, callerTabId);
+          return await closeTab(args, denylist, callerTabId, chat);
         default:
           return textResult(`Unknown browser tool: ${toolName}`);
       }
@@ -536,7 +545,7 @@ async function listTabs(denylist: string[]) {
   return textResult(JSON.stringify(rows, null, 2));
 }
 
-async function readTab(args: Record<string, unknown>) {
+async function readTab(args: Record<string, unknown>, chat?: chrome.tabs.Tab) {
   const tabId = parseTabId(args.tabId);
   if (tabId === null) return textResult('browser_read_tab requires a numeric tabId (get one from browser_list_tabs).');
 
@@ -547,7 +556,9 @@ async function readTab(args: Record<string, unknown>) {
   const result = await readAccessibleTab(tabId, { mode, maxChars, includeLinks });
   if (!result.ok) return textResult(result.error);
 
-  const header = `Title: ${result.title}\nURL: ${result.url}\nTruncated: ${result.truncated}\n\n`;
+  const closed = !!chat && args.keep_open !== true && (await closeForChat(chat, tabId));
+  const note = closed ? 'Tab: closed after reading. Open the URL again if you need more.\n' : '';
+  const header = `Title: ${result.title}\nURL: ${result.url}\nTruncated: ${result.truncated}\n${note}\n`;
   return textResult(header + result.content);
 }
 
@@ -601,6 +612,8 @@ async function interactTab(
   denylist: string[],
   callerTabId?: number,
   expectedLabels?: Record<string, string>,
+  chat?: chrome.tabs.Tab,
+  signal?: AbortSignal,
 ) {
   const tabId = parseTabId(args.tabId);
   if (tabId === null) return textResult('browser_interact_tab requires a numeric tabId.');
@@ -609,6 +622,7 @@ async function interactTab(
   // Re-checked before every step: a click or Enter can navigate the tab onto a blocked site.
   // Also checks pendingUrl, so a navigation still in flight to a blocked site stops the batch.
   const blocked = async () => {
+    if (signal?.aborted) return 'The user stopped this call.';
     const t = await chrome.tabs.get(tabId);
     return (
       (await tabBlockReason(t, denylist)) ??
@@ -634,6 +648,10 @@ async function interactTab(
             timeout: args.timeout,
           },
         ];
+
+  // Looking around leaves nothing behind. Anything else may, so a later read must not close the tab.
+  if (chat && steps.some(s => !['wait', 'get', 'scroll', 'hover'].includes(String(s.action ?? ''))))
+    await keepOpen(chat, tabId);
 
   const VALID = [
     'click',
@@ -757,7 +775,7 @@ async function getSelection(args: Record<string, unknown>, denylist: string[]) {
   return textResult(`Selection from "${data.title}" (${data.url}):\n\n${data.selection}`);
 }
 
-async function openTab(args: Record<string, unknown>, denylist: string[]) {
+async function openTab(args: Record<string, unknown>, denylist: string[], chat?: chrome.tabs.Tab) {
   const raw = String(args.url ?? '');
   let u: URL;
   try {
@@ -770,7 +788,10 @@ async function openTab(args: Record<string, unknown>, denylist: string[]) {
   if (EXCLUDED_HOSTS.some(h => host === h || host.endsWith(`.${h}`)))
     return textResult('Browser store pages cannot be opened.');
   if (isDeniedHostname(host, denylist)) return textResult('That destination is on your denylist.');
-  const tab = await chrome.tabs.create({ url: raw, active: !args.background });
+  // Stay on the chat in Autonomous: a hidden chat page runs slower.
+  const tab = chat
+    ? await openForChat(chat, raw, args.background === false)
+    : await chrome.tabs.create({ url: raw, active: !args.background });
   const note = (await canAccess(raw)) ? '' : `\n${siteNotAllowed(u.hostname)}`;
   const text = JSON.stringify({ tabId: tab.id, url: raw }, null, 2) + note;
   return note ? siteResult(text, u) : textResult(text);
@@ -823,24 +844,30 @@ async function navigate(args: Record<string, unknown>, denylist: string[], calle
   return note ? siteResult(text, u) : textResult(text);
 }
 
-async function focusTab(args: Record<string, unknown>, denylist: string[]) {
+async function focusTab(args: Record<string, unknown>, denylist: string[], chat?: chrome.tabs.Tab) {
   const tabId = parseTabId(args.tabId);
   if (tabId === null) return textResult('browser_focus_tab requires a numeric tabId.');
   const tab = await chrome.tabs.get(tabId);
   const reason = await tabBlockReason(tab, denylist);
   if (reason) return textResult(reason);
+  if (chat) await markFocused(chat, tabId);
   await chrome.tabs.update(tabId, { active: true });
   if (tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true });
   return textResult(`Focused tab ${tabId}.`);
 }
 
-async function closeTab(args: Record<string, unknown>, denylist: string[], callerTabId?: number) {
+async function closeTab(
+  args: Record<string, unknown>,
+  denylist: string[],
+  callerTabId?: number,
+  chat?: chrome.tabs.Tab,
+) {
   const tabId = parseTabId(args.tabId);
   if (tabId === null) return textResult('browser_close_tab requires a numeric tabId.');
   if (callerTabId != null && tabId === callerTabId) return textResult('Refusing to close the AI chat tab.');
   const tab = await chrome.tabs.get(tabId);
   const reason = await tabBlockReason(tab, denylist);
   if (reason) return textResult(reason);
-  await chrome.tabs.remove(tabId);
+  if (!chat || !(await closeForChat(chat, tabId))) await chrome.tabs.remove(tabId);
   return textResult(`Closed tab ${tabId}.`);
 }

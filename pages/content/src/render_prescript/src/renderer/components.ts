@@ -1,9 +1,23 @@
-import { scopeSignature } from '../../../core/venice-turn';
+import { sameChat, scopeSignature } from '../../../core/venice-turn';
 import { CONFIG } from '../core/config';
 import { safelySetContent, scheduleWork } from '../utils/index';
 import { storeExecutedFunction, generateContentSignature } from '../mcpexecute/storage';
 import { checkAndDisplayFunctionHistory, createHistoryPanel, updateHistoryPanel } from './functionHistory';
-import { extractJSONParameters, stripLanguageTags, extractCleanContent } from '../parser/jsonFunctionParser';
+import { extractJSONFunctionInfo, extractJSONParameters, extractCleanContent } from '../parser/jsonFunctionParser';
+import { describeCallProblem, UNFINISHED_CALL } from '../parser/jsonRecords';
+import {
+  changesIn,
+  isUndone,
+  lineCounts,
+  onUndo,
+  plural,
+  recordResult,
+  takeUndoNote,
+  trackRunning,
+  undoChanges,
+  type FileChange,
+} from '../../../services/work-summary';
+import { autonomousId } from '../../../core/autonomous';
 import { createLogger } from '@extension/shared/lib/logger';
 import { isActTool, isBrowserToolName } from '@extension/storage';
 import {
@@ -303,6 +317,47 @@ export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): v
  * @param blockDiv Function block div container
  * @param rawContent Raw XML content containing the function call
  */
+/** Venice sends failures back with the turn's other results. */
+export const reportToolError = (panel: Element, callId: string, message: string): void =>
+  getCurrentAdapter()?.queueToolResult?.(
+    panel,
+    `<function_result call_id="${callId}">\nERROR: ${message}\n</function_result>`,
+  );
+
+/** Return a failure to the AI as the tool result, so every call in a message gets an answer. */
+const returnError = (panel: Element, callId: string, message: string): void => {
+  if (location.hostname === 'venice.ai') return reportToolError(panel, callId, message);
+  scheduleWork(() => {
+    document.dispatchEvent(
+      new CustomEvent('mcp:tool-execution-complete', {
+        detail: {
+          result: `<function_result call_id="${callId}">\nERROR: ${message}\n</function_result>`,
+          skipAutoInsertCheck: false,
+        },
+      }),
+    );
+  });
+};
+
+/**
+ * End a card whose call was never completed, for example because the reply was cut off.
+ * If the rest does arrive later, addExecuteButton takes over the panel.
+ */
+export const failUnfinishedCall = (card: HTMLElement, report: boolean): void => {
+  card.classList.remove('function-loading');
+  card.classList.add('exec-error');
+  card.querySelector('.spinner')?.remove();
+  if (card.querySelector('.function-results-panel[data-call-id]')) return;
+  const callId = card.querySelector('.call-id')?.textContent ?? '';
+  const panel = document.createElement('div');
+  panel.className = 'function-results-panel unfinished';
+  panel.dataset.callId = callId;
+  panel.dataset.functionName = card.querySelector('.function-name-text')?.textContent ?? '';
+  card.append(panel);
+  displayResult(panel, document.createElement('div'), false, UNFINISHED_CALL);
+  if (report) returnError(panel, callId, UNFINISHED_CALL);
+};
+
 // Only the isolated scheduler can supply a chat grant. DOM clicks never carry one.
 const automaticCalls = new WeakMap<HTMLButtonElement, (automation: string) => void>();
 export function executeAutomatically(button: HTMLButtonElement, automation?: string) {
@@ -332,23 +387,8 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
     }
 
     // Extract call_id from JSON
-    const lines = rawContent.split('\n');
-    let extractedCallId: string | null = null;
-    for (const line of lines) {
-      try {
-        const trimmed = stripLanguageTags(line);
-        if (!trimmed) continue;
-
-        const parsed = JSON.parse(trimmed);
-        if (parsed.type === 'function_call_start' && parsed.call_id) {
-          extractedCallId = parsed.call_id.toString();
-          break;
-        }
-      } catch (e) {
-        // Skip invalid lines
-      }
-    }
-    callId = extractedCallId || `call-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    callId =
+      extractJSONFunctionInfo(rawContent).callId || `call-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
   } else {
     // XML format
     parameters = extractFunctionParameters(rawContent);
@@ -393,18 +433,29 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
     },
   }) as HTMLButtonElement;
 
+  const callCard = blockDiv.closest<HTMLElement>('.function-block');
+  const unfinishedPanel = callCard?.querySelector<HTMLDivElement>('.function-results-panel.unfinished');
+  if (unfinishedPanel) {
+    unfinishedPanel.classList.remove('unfinished');
+    unfinishedPanel.replaceChildren();
+    unfinishedPanel.style.display = 'none';
+    callCard?.classList.remove('exec-error');
+  }
+
   // Create optimized results panel
-  const resultsPanel = createOptimizedElement('div', {
-    className: 'function-results-panel collapsed',
-    styles: {
-      display: 'none',
-      overflow: 'hidden',
-    },
-    attributes: {
-      'data-call-id': callId,
-      'data-function-name': functionName,
-    },
-  }) as HTMLDivElement;
+  const resultsPanel =
+    unfinishedPanel ??
+    (createOptimizedElement('div', {
+      className: 'function-results-panel collapsed',
+      styles: {
+        display: 'none',
+        overflow: 'hidden',
+      },
+      attributes: {
+        'data-call-id': callId,
+        'data-function-name': functionName,
+      },
+    }) as HTMLDivElement);
 
   // Create optimized loading indicator
   const loadingIndicator = createOptimizedElement('div', {
@@ -415,11 +466,21 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
   // Cache DOM references for performance
   const buttonText = executeButton.querySelector('span')!;
 
+  // A call that could only be read in part must never run with the values that were left.
+  const problem = isJSON ? describeCallProblem(rawContent) : null;
+
   // Labels on the card right now, for browser_interact_tab.
   let shownLabels: (() => Record<string, string> | undefined) | undefined;
 
   // userApproved is true only for a real click; auto-run uses element.click(), which is not one.
   const runCall = async (userApproved: boolean, automation?: string) => {
+    if (problem) {
+      callCard?.classList.add('exec-error');
+      resultsPanel.style.display = 'block';
+      displayResult(resultsPanel, loadingIndicator, false, problem);
+      returnError(resultsPanel, callId, problem);
+      return;
+    }
     const requestPath = location.pathname;
     // Batch button state changes
     executeButton.disabled = true;
@@ -454,8 +515,21 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
     resultsPanel.style.display = 'none';
     resultsPanel.innerHTML = '';
 
+    const stop = new AbortController();
+    let untrack: (() => void) | undefined;
+    const stopButton = createOptimizedElement('button', {
+      className: 'stop-call-button',
+      textContent: 'Stop',
+      attributes: { type: 'button', title: 'Stop this call' },
+    }) as HTMLButtonElement;
+    stopButton.onclick = e => {
+      if (e.isTrusted) stop.abort();
+    };
+
     // Function to reset button state
     const resetButtonState = () => {
+      untrack?.();
+      stopButton.remove();
       executeButton.disabled = false;
       buttonText.style.display = '';
 
@@ -474,6 +548,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
         setStatus('error');
         displayResult(resultsPanel, loadingIndicator, false, plainError(functionName, 'mcpClient not found'));
         resultsPanel.style.display = 'block';
+        reportToolError(resultsPanel, callId, plainError(functionName, 'mcpClient not found'));
         return;
       }
 
@@ -483,6 +558,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
         setStatus('error');
         displayResult(resultsPanel, loadingIndicator, false, plainError(functionName, 'client not ready'));
         resultsPanel.style.display = 'block';
+        reportToolError(resultsPanel, callId, plainError(functionName, 'client not ready'));
         return;
       }
 
@@ -496,10 +572,17 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
 
       // Call tool using the new mcpClient async API
       try {
+        untrack = trackRunning(functionName, () => stop.abort());
+        executeButton.after(stopButton);
         const expectedLabels = userApproved ? shownLabels?.() : undefined;
         forgetLabels(functionName, parameters);
-        const result = await mcpClient.callTool(functionName, parameters, { userApproved, expectedLabels, automation });
-        if (location.hostname === 'venice.ai' && location.pathname !== requestPath) return;
+        const result = await mcpClient.callTool(functionName, parameters, {
+          userApproved,
+          expectedLabels,
+          automation,
+          signal: stop.signal,
+        });
+        if (location.hostname === 'venice.ai' && !sameChat(requestPath)) return resetButtonState();
         rememberLabels(functionName, parameters, result);
         if (isBrowserToolName(functionName) && !browserFailed(functionName, result)) onboardingStep('first_result');
 
@@ -517,33 +600,15 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
       } catch (toolError: any) {
         resetButtonState();
 
-        if (location.hostname === 'venice.ai' && location.pathname !== requestPath) return;
+        if (location.hostname === 'venice.ai' && !sameChat(requestPath)) return;
         const rawMessage = toolError instanceof Error ? toolError.message : String(toolError);
         const errorMessage = plainError(functionName, rawMessage);
 
         setStatus('error');
         displayResult(resultsPanel, loadingIndicator, false, errorMessage, performance.now() - t0);
 
-        if (location.hostname === 'venice.ai') {
-          getCurrentAdapter()?.queueToolResult?.(
-            resultsPanel,
-            '<function_result call_id="' + callId + '">\nERROR: ' + errorMessage + '\n</function_result>',
-          );
-          return;
-        }
-        // Return the failure to the model too, as its own tool-result chip, so a
-        // partially-failing multi-call batch still reports every call's outcome.
-        // (Pre-flight failures above — no mcpClient / not ready — deliberately do not.)
-        scheduleWork(() => {
-          document.dispatchEvent(
-            new CustomEvent('mcp:tool-execution-complete', {
-              detail: {
-                result: `<function_result call_id="${callId}">\nERROR: ${errorMessage}\n</function_result>`,
-                skipAutoInsertCheck: false,
-              },
-            }),
-          );
-        });
+        // Pre-flight failures above (no mcpClient, not ready) are only returned on Venice.
+        returnError(resultsPanel, callId, errorMessage);
       }
     } catch (error: any) {
       resetButtonState();
@@ -603,7 +668,7 @@ export const addExecuteButton = (blockDiv: HTMLDivElement, rawContent: string): 
     ? blockDiv.closest('.function-block') || blockDiv
     : blockDiv;
 
-  targetParent.appendChild(resultsPanel);
+  if (!unfinishedPanel) targetParent.appendChild(resultsPanel);
 
   // Check for previous executions efficiently
   checkAndDisplayFunctionHistory(blockDiv, functionName, callId, contentSignature);
@@ -620,22 +685,7 @@ const extractFunctionName = (rawContent: string): string | null => {
   const isJSON = rawContent.includes('"type"') && rawContent.includes('function_call_start');
 
   if (isJSON) {
-    // Extract from JSON format
-    const lines = rawContent.split('\n');
-    for (const line of lines) {
-      try {
-        const trimmed = stripLanguageTags(line);
-        if (!trimmed) continue;
-
-        const parsed = JSON.parse(trimmed);
-        if (parsed.type === 'function_call_start' && parsed.name) {
-          return parsed.name;
-        }
-      } catch (e) {
-        // Skip invalid JSON lines
-      }
-    }
-    return null;
+    return extractJSONFunctionInfo(rawContent).functionName;
   }
 
   // XML format
@@ -1072,6 +1122,67 @@ const addAllowAccessButton = (resultsPanel: HTMLElement, site?: string): void =>
   resultsPanel.querySelector('.result-header')?.after(button);
 };
 
+/** "+3 −1" and an Undo button for the files this call changed. */
+const addUndoButton = (header: HTMLElement, changes: FileChange[]): void => {
+  const button = createOptimizedElement('button', {
+    className: 'result-copy-button result-undo-button',
+    textContent: 'Undo',
+    attributes: { type: 'button' },
+  }) as HTMLButtonElement;
+  const update = () => {
+    if (!changes.every(isUndone)) return;
+    button.textContent = 'Undone';
+    button.disabled = true;
+  };
+  button.onclick = async e => {
+    e.stopPropagation();
+    if (!e.isTrusted) return;
+    button.disabled = true;
+    button.textContent = 'Undoing…';
+    const problem = await undoChanges(changes);
+    button.textContent = problem ? 'Not undone' : 'Undo';
+    button.title = problem;
+    button.disabled = false;
+    update();
+  };
+  onUndo(button, update);
+  const files = [...new Set(changes.map(c => c.path))];
+  const summary = createOptimizedElement('span', {
+    className: 'result-changes',
+    attributes: { title: files.join('\n') },
+  });
+  summary.append(files.length === 1 ? files[0] : plural(files.length, 'file'), ' ', lineCounts(changes));
+  header.querySelector('.result-header-left')?.append(summary);
+  header.querySelector('.result-header-right')?.prepend(button);
+};
+
+/** A command that outlives its call keeps running until someone stops it. */
+const addStopCommandButton = (header: HTMLElement, jobId: string): void => {
+  const button = createOptimizedElement('button', {
+    className: 'result-copy-button result-stop-command',
+    textContent: 'Stop command',
+    attributes: { type: 'button' },
+  }) as HTMLButtonElement;
+  button.onclick = async e => {
+    e.stopPropagation();
+    if (!e.isTrusted) return;
+    button.disabled = true;
+    try {
+      const reply = await window.mcpClient.callTool(
+        'cancel_command',
+        { job_id: jobId },
+        { userApproved: true, automation: autonomousId() },
+      );
+      button.textContent = reply?.isError ? 'Already ended' : 'Stopped';
+    } catch (error) {
+      button.textContent = 'Stop command';
+      button.title = error instanceof Error ? error.message : String(error);
+      button.disabled = false;
+    }
+  };
+  header.querySelector('.result-header-right')?.prepend(button);
+};
+
 export const displayResult = (
   resultsPanel: HTMLDivElement,
   loadingIndicator: HTMLDivElement,
@@ -1230,6 +1341,8 @@ export const displayResult = (
       rawResultText = String(result);
     }
 
+    rawResultText = takeUndoNote() + rawResultText;
+
     // Display text: pretty-print when the raw text itself is JSON.
     let displayText = rawResultText;
     const trimmedResult = rawResultText.trim();
@@ -1242,7 +1355,13 @@ export const displayResult = (
     }
 
     const failed = result?.isError === true || (isBrowserToolName(functionName) && browserFailed(functionName, result));
-    resultsPanel.appendChild(makeSummaryHeader(!failed, rawResultText, displayText.length));
+    recordResult(!failed, result);
+    const header = makeSummaryHeader(!failed, rawResultText, displayText.length);
+    resultsPanel.appendChild(header);
+    const changes = changesIn(result);
+    if (changes.length) addUndoButton(header, changes);
+    const jobId = /^Running\. Call command_status with job_id ([\w-]+)/.exec(rawResultText)?.[1];
+    if (jobId && functionName !== 'command_status') addStopCommandButton(header, jobId);
     // `site` marks a site that is not allowed yet, even when the open or navigate itself worked.
     const site = isBrowserToolName(functionName) && typeof result?.site === 'string' ? result.site : undefined;
     if (site || (failed && isAccessError(rawResultText))) addAllowAccessButton(resultsPanel, site);
@@ -1614,6 +1733,7 @@ export const displayResult = (
     }
   } else {
     // Optimized error result handling
+    recordResult(false, undefined);
     const errorMessage = processErrorMessage(result);
     const inline = errorMessage.length > 120 ? errorMessage.slice(0, 120) + '…' : errorMessage;
 

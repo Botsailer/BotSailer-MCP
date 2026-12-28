@@ -307,7 +307,13 @@ export class McpClient extends EventEmitter<AllEvents> {
     this.clearPrimitivesCache();
   }
 
-  async callTool(toolName: string, args: Record<string, any>, adapterName?: string, automation?: string): Promise<any> {
+  async callTool(
+    toolName: string,
+    args: Record<string, any>,
+    adapterName?: string,
+    automation?: string,
+    signal?: AbortSignal,
+  ): Promise<any> {
     if (!this.isConnectedFlag || !this.activePlugin || !this.client) {
       throw new Error('Not connected to any MCP server');
     }
@@ -318,7 +324,7 @@ export class McpClient extends EventEmitter<AllEvents> {
 
     try {
       logger.debug(`Calling tool: ${toolName}`);
-      const result = await this.activePlugin.callTool(this.client, toolName, args, automation);
+      const result = await this.activePlugin.callTool(this.client, toolName, args, automation, signal);
 
       const duration = Date.now() - startTime;
       this.emit('tool:call-completed', { toolName, result, duration });
@@ -330,8 +336,8 @@ export class McpClient extends EventEmitter<AllEvents> {
 
       this.emit('tool:call-failed', { toolName, error: toolError, duration });
 
-      // Check if connection is still healthy after error
-      if (!(await this.isHealthy())) {
+      // Check if connection is still healthy after error. A call the user stopped says nothing about it.
+      if (!signal?.aborted && !(await this.isHealthy())) {
         this.isConnectedFlag = false;
         this.emit('connection:status-changed', {
           isConnected: false,

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { sameChat } from './venice-turn';
 
 // Deliberately ephemeral. Never take permission from the site's localStorage or DOM.
 let active: { id: string; path: string; file: boolean } | undefined;
@@ -9,7 +10,7 @@ const subscribe = (listener: () => void) => {
     listeners.delete(listener);
   };
 };
-export const autonomousId = () => (active?.path === location.pathname ? active.id : undefined);
+export const autonomousId = () => (active && sameChat(active.path) ? active.id : undefined);
 export const useAutonomous = () => useSyncExternalStore(subscribe, autonomousId);
 
 export const attachResultsAsFile = () => !!autonomousId() && !!active?.file;
@@ -27,16 +28,14 @@ export function stopAutonomous() {
   listeners.forEach(fn => fn());
 }
 
-export function onChatNavigation(previous: string) {
-  // Venice assigns the initial conversation a URL when the first prompt is sent.
-  if (
-    active &&
-    active.path === previous &&
-    /^\/chat\/(agent|text)\/?$/.test(previous) &&
-    location.pathname.startsWith(previous.replace(/\/$/, '') + '/')
-  ) {
+/** Returns whether Autonomous stays on for the page's new URL. */
+export function onChatNavigation(previous: string): boolean {
+  if (active?.path === previous && sameChat(previous)) {
     active.path = location.pathname;
-  } else stopAutonomous();
+    return true;
+  }
+  stopAutonomous();
+  return false;
 }
 
 export async function startAutonomous(event: Event) {

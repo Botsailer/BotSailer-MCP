@@ -1,11 +1,18 @@
 import { autonomousId } from '../../../core/autonomous';
-import { scopeSignature, isCurrentTurn } from '../../../core/venice-turn';
+import { pollPause } from '../../../core/pause';
+import { scopeSignature, isCurrentTurn, sameChat } from '../../../core/venice-turn';
 import { useUIStore } from '../../../stores/ui.store';
 import { useToolStore } from '../../../stores/tool.store';
 import { CONFIG } from '../core/config';
 import { containsFunctionCalls, extractLanguageTag } from '../parser/index';
-import { safelySetContent } from '../utils/index';
-import { addRawXmlToggle, addExecuteButton, extractFunctionParameters, executeAutomatically } from './components';
+import { safelySetContent, scheduleWork } from '../utils/index';
+import {
+  addRawXmlToggle,
+  addExecuteButton,
+  extractFunctionParameters,
+  executeAutomatically,
+  reportToolError,
+} from './components';
 import { cardSettings, decorateBrowserCard, shouldAutoRun } from './browserCard';
 import { applyThemeClass } from '../utils/themeDetector';
 import { getPreviousExecution, getPreviousExecutionLegacy, generateContentSignature } from '../mcpexecute/storage';
@@ -53,6 +60,19 @@ const mayAutoRun = (name: string, block: Element): boolean => {
   });
 };
 
+// Autonomous has nobody to press Run, so a call that cannot run must still get an answer.
+const answerUnavailable = (name: string, callId: string, block: Element, card: HTMLElement): void => {
+  if (!autonomousId() || !isCurrentTurn(block) || isInUserMessage(block)) return;
+  if (!useUIStore.getState().mcpEnabled || useToolStore.getState().isToolEnabled(name)) return;
+  const panel = card.querySelector('.function-results-panel[data-call-id]');
+  if (!panel) return;
+  reportToolError(
+    panel,
+    callId,
+    `The tool "${name}" is not available or is turned off. Call tool_lookup with query "*" to list the enabled tools.`,
+  );
+};
+
 // Grok on X renders each code line as <span class="block"> with no newline characters, so textContent
 // glues the JSONL lines together and line-based name/call-id parsing fails. Rebuild the line breaks.
 const getBlockText = (block: HTMLElement): string => {
@@ -89,20 +109,11 @@ if (typeof window !== 'undefined') (window as any).__mcpExecPending = 0;
 // Resolve once a card finishes executing (success or error class set by
 // components.ts), or after a hard timeout so one stuck call can't wedge the queue.
 // ponytail: 250ms class poll, MutationObserver if it ever matters
-const waitForSettled = (blockEl: HTMLElement): Promise<void> =>
-  new Promise(resolve => {
-    const start = Date.now();
-    const poll = window.setInterval(() => {
-      if (
-        blockEl.classList.contains('exec-success') ||
-        blockEl.classList.contains('exec-error') ||
-        Date.now() - start > 35000 // mcp-client tool timeout is 30s; resolve anyway past that
-      ) {
-        clearInterval(poll);
-        resolve();
-      }
-    }, 250);
-  });
+const waitForSettled = async (blockEl: HTMLElement): Promise<void> => {
+  const start = Date.now();
+  // mcp-client tool timeout is 30s; resolve anyway past that
+  while (!blockEl.matches('.exec-success, .exec-error') && Date.now() - start <= 35000) await pollPause(250);
+};
 
 // Performance optimizations: Pre-compiled regex patterns
 const REGEX_CACHE = {
@@ -328,7 +339,7 @@ const PerformanceUtils = {
 
     if (!rafScheduled) {
       rafScheduled = true;
-      requestAnimationFrame(() => {
+      scheduleWork(() => {
         pendingDOMUpdates.forEach(operations => {
           operations.forEach(op => op());
         });
@@ -347,7 +358,7 @@ const PerformanceUtils = {
     streamingDebouncers.set(
       paramId,
       window.setTimeout(() => {
-        requestAnimationFrame(() => {
+        scheduleWork(() => {
           operation();
           streamingDebouncers.delete(paramId);
         });
@@ -610,6 +621,8 @@ interface ExecutionTracker {
   cleanupBlock(blockId: string): void;
 }
 
+let trackedPath = location.pathname;
+
 // Implementation of the execution tracker
 export const executionTracker: ExecutionTracker = {
   attempts: new Map<string, number>(),
@@ -617,6 +630,11 @@ export const executionTracker: ExecutionTracker = {
   executedFunctions: new Set<string>(),
 
   isFunctionExecuted(callId: string, contentSignature: string, functionName?: string): boolean {
+    // Venice opens chats without a page load, and each one numbers its turns and calls from the start.
+    if (location.hostname === 'venice.ai' && location.pathname !== trackedPath) {
+      if (!sameChat(trackedPath)) this.executedFunctions.clear();
+      trackedPath = location.pathname;
+    }
     logger.debug(
       `isFunctionExecuted called with: callId='${callId}', signature='${contentSignature}', funcName='${functionName || 'undefined'}'`,
     );
@@ -1453,6 +1471,7 @@ const renderCard = (
 
       if (contentSignature && !executionTracker.isFunctionExecuted(callId, contentSignature, functionName)) {
         if (!mayAutoRun(functionName, block)) {
+          answerUnavailable(functionName, callId, block, blockDiv);
           return;
         }
         if (executionTracker.isBlockExecuted(cardId) === true) {
@@ -1855,6 +1874,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
       if (contentSignature && !executionTracker.isFunctionExecuted(callId, contentSignature, functionName)) {
         if (!mayAutoRun(functionName, block)) {
           logger.debug(`Auto-execution disabled by user settings for block ${blockId} (${functionName})`);
+          answerUnavailable(functionName, callId, block, blockDiv);
           return true;
         }
 

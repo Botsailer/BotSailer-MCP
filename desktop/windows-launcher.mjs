@@ -70,7 +70,8 @@ function requestDesktopApproval(name, args, origin, signal, session, automation)
     return true;
   }
   if (origin && trustedExtension === origin) {
-    console.log('Allowed', name, formatApprovalValue(args));
+    const shown = formatApprovalValue(args);
+    console.log('Allowed', name, shown.length > 400 ? shown.slice(0, 400) + '…' : shown);
     return true;
   }
   console.log('\n--------------------------------------------------');

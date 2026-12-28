@@ -33,7 +33,7 @@ const CALL_FORMAT = `CALL FORMAT
 {"type": "parameter", "key": "PARAM", "value": "VALUE"}
 {"type": "function_call_end", "call_id": 1}
 \`\`\`
-Scalar values inline; object/array values must be valid JSON.`;
+Scalar values inline; object/array values must be valid JSON. Keep each object on one line. Inside a string write " as \\", \\ as \\\\ and a line break as \\n. For files, prefer several small edits over rewriting a whole file.`;
 
 /**
  * Minimal primer emitted (invisibly, into the composed input payload) when a user attaches

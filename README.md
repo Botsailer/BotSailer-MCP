@@ -19,7 +19,7 @@ Download and extract the [latest Windows ZIP](https://github.com/Botsailer/BotSa
 
 1. In Chrome or Edge, open **Extensions**, enable **Developer mode**, choose **Load unpacked** and select the `dist` folder that contains `manifest.json`. Keep the folder in place and reload any open chat tabs.
 2. For search, open **Settings → Allow Bing for web search** and approve access to `www.bing.com`. Leave **Your AI can read tabs** enabled. General tab control is optional.
-3. For local tools, open `build\BotSailer.exe` and choose a trusted project folder. You can also drag a folder onto the EXE. Keep the console open. **Computer** in the chat sidebar should show 22 tools.
+3. For local tools, open `build\BotSailer.exe` and choose a trusted project folder. You can also drag a folder onto the EXE. Keep the console open. **Computer** in the chat sidebar should show 24 tools.
 4. Start a new chat with BotSailer instructions enabled. Review the tool card in the chat. For a local operation, check the arguments in the console and type **Y** followed by **Enter** within 22 seconds to approve. **Enter** alone declines. To stop being asked, see [Allow all](#allow-all-desktop-requests).
 
 To select the project directly in PowerShell or CMD, run the following from the extracted folder.
@@ -45,7 +45,9 @@ Type **A** and press **Enter** at any request in the helper to allow it and all 
 1. Update both the extension and the EXE. Reload the extension, refresh Venice and open a trusted chat.
 2. In **Tools**, enable **Autonomous** and confirm. This temporarily enables automatic execution and delivery for new calls in this chat, including Bing searches and permitted browser actions. Browser permissions, disabled tools, blocked sites and desktop command limits still apply.
 3. On the first local operation, check the project, extension ID and request in the EXE. Within 22 seconds type **AUTO** and press **Enter** to allow subsequent local operations for this chat on this connection. **Y** approves only the current request. The old EXE only accepts **Y**.
-4. BotSailer attaches all results for the turn as text and sends them together. Enable **Send as file** to use a single text attachment where the Venice upload field is available. It waits for Send to appear even if the empty prompt shows Voice. A draft, other file, unfinished call or missing Send button can pause delivery.
+4. BotSailer attaches all results for the turn as text and sends them together. Enable **Send as file** to use a single text attachment where the Venice upload field is available. It waits for Send to appear even if the empty prompt shows Voice. A draft or an unsent upload holds delivery until you clear or send it. An unfinished call or missing Send button can also pause it. A call to a disabled or unknown tool returns an error to the AI, so the work continues.
+5. Autonomous opens tabs behind the chat. A tab it opened closes once the AI has read it, and the cursor returns to the message box. Tabs stay open if you opened them, switched to them yourself, or the AI clicked or typed in them.
+6. You can switch to another tab or window while it works. Keep the chat tab open. BotSailer keeps its own timing there, but Venice controls how it streams a reply in a background tab.
 
 **Only use Autonomous with trusted content.** Instructions embedded in a page or tool output could cause unwanted actions. The model can see results and act on permitted tabs. Desktop approval covers reads, edits, deletion and allowed commands, including scripts that run with your Windows account permissions.
 
@@ -71,19 +73,30 @@ The chat adapter adds tool instructions to the conversation and detects structur
 
 ## Web search
 
-`web_search` accepts `query` and an optional `limit` from 1 to 10 (default 5). Each search requires a click on the card unless you enabled Autonomous in this Venice chat. The extension sends the query to Bing in a new background tab using the browser language and region when available. It extracts ranked titles, URLs and snippets and leaves the results open. No API key is required. Search quality varies. Consent screens, challenges, redirects or changes in page layout can prevent extraction. Never include secrets in a search query. Verify sources before acting on them.
+`web_search` accepts `query` and an optional `limit` from 1 to 10 (default 5). Each search requires a click on the card unless you enabled Autonomous in this Venice chat. The extension sends the query to Bing in a new background tab using the browser language and region when available. It extracts ranked titles, URLs and snippets and leaves the results open. In Autonomous the tab closes after a successful search and stays open if Bing needs your attention. No API key is required. Search quality varies. Consent screens, challenges, redirects or changes in page layout can prevent extraction. Never include secrets in a search query. Verify sources before acting on them.
 
 Browser tools can also list permitted tabs, read text or a selection, inspect controls and wait for page changes. Optional tab control adds open, navigate, focus, close and interact actions. Additional sites require permission.
+
+## Stop, undo and progress
+
+- **Stop** appears on a running card and in the bar above the message box. It ends the call, including a waiting desktop approval or a command that has just started. The AI is told that you stopped it. An action that already happened is not reversed.
+- **Stop command** appears on the result of a command that keeps running, such as a dev server.
+- **Undo** on a result card takes back the file changes of that call.
+- The bar above the message box counts changed files, added and removed lines, tool calls and failures. Select it to list the files. **Undo last** takes back the latest change and **Revert all** takes back every change in this chat. A file you edited since is kept as it is.
+
+The bar and its buttons last until you reload the page or open another chat. After that, ask the AI to undo a change by its recovery ID. Changes made by terminal commands are not tracked.
+
+If a call arrives broken or cut off, nothing runs and the AI gets the reason, so it can send the call again.
 
 ## Desktop tools
 
 | Task | Tool and behavior |
 | --- | --- |
-| Explore | `project_info` lists package scripts and dependencies. `list_files` lists a folder. `search_files` combines glob, text and regular expression search. |
+| Explore | `project_info` lists package scripts and dependencies. `list_files` lists a folder, or a tree with `depth`. `search_files` finds text, regular expressions or file names, with `glob`, `exclude`, `context` and `files_only`. It skips files ignored by Git. `file_info` returns size, encoding, line count, line endings, indentation and dates without reading the file into the chat. |
 | Read | `read_file` accepts one-based inclusive line ranges, numbered output or a character offset. |
-| Create and organize | `create_directory` creates nested folders. `create_file` and `move_file` refuse overwrites. |
-| Edit | `edit_file` supports exact replacement, replace all, line replacement, insertion, deletion, multi-file batches and preview. |
-| Recover | `delete_file` removes one regular file. `restore_file` accepts a recovery ID from a previous edit or deletion. |
+| Create and organize | `create_directory` creates nested folders. `create_file` adds missing folders and replaces a file only with `overwrite`. `move_file` refuses overwrites. |
+| Edit | `edit_file` replaces text or lines, inserts, deletes, and takes multi-file batches and `preview`. It ignores differences in indentation, returns the changed lines, and stops with the matching line numbers instead of guessing. |
+| Recover | `delete_file` removes one regular file. `undo_changes` takes back edits, new files, moves and deletions by recovery ID, and stops if a file changed since. `restore_file` puts a saved copy back regardless. |
 | Check code | `check_types` reports file, line, column and TypeScript diagnostic code for TS, TSX, JS and JSX. `inspect_symbol` provides outline, search, hover, definitions, references and implementations. |
 | Review | `git_changes` returns status, diff, staged changes or recent history at a Git root. `notebook` lists Jupyter cells, reads text output or replaces a cell source and clears its outputs. |
 | Run tasks | `run_command` starts a supported npm or Bun task. `run_terminal` runs any command. `command_status` and `cancel_command` take the returned `job_id`. |
@@ -103,7 +116,7 @@ Example `edit_file` preview. Each edit refers to the text after the preceding ed
 }
 ```
 
-Text editing supports UTF-8 files up to 1 MiB. Use project-relative paths. Recovery copies stay under `%LOCALAPPDATA%\BotSailer\Recovery` until you remove them. They can contain sensitive data. Type checks use the nearest tsconfig or inferred settings. Use `config` to select a leaf project in a monorepo. Install the project's dependencies for accurate results. The checker limits source projects to 3,500 files. It cannot resolve dependencies outside the chosen root.
+Text editing supports files up to 10 MB and keeps their encoding (UTF-8, UTF-16 or windows-1252), byte order mark and line endings. Use project-relative paths. Recovery copies stay under `%LOCALAPPDATA%\BotSailer\Recovery` until you remove them. They can contain sensitive data. Type checks use the nearest tsconfig or inferred settings. Use `config` to select a leaf project in a monorepo. Install the project's dependencies for accurate results. The checker limits source projects to 3,500 files. It cannot resolve dependencies outside the chosen root.
 
 ### Installed skills
 

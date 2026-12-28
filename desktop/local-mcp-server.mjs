@@ -16,8 +16,37 @@ import {
   terminateCommand,
 } from './tools/command-runner.mjs';
 
-function makeToolResponse(text, isError = false) {
-  return { content: [{ type: 'text', text }], isError };
+function makeToolResponse(result, isError = false) {
+  const { text, ...details } = typeof result === 'string' ? { text: result } : result;
+  // The extension reads _meta to show what changed and to offer Undo.
+  const _meta = Object.keys(details).length ? { 'botsailer.app/files': details } : undefined;
+  return { content: [{ type: 'text', text }], isError, ...(_meta && { _meta }) };
+}
+
+const systemErrors = {
+  ENOENT: 'Not found.',
+  EEXIST: 'It already exists.',
+  EPERM: 'Windows refused access. Another program may be using it.',
+  EACCES: 'Windows refused access. Another program may be using it.',
+  EBUSY: 'Another program is using it. Retry shortly.',
+  ENOSPC: 'The disk is full.',
+  ENOTDIR: 'Part of the path is a file, not a folder.',
+  EISDIR: 'That is a folder.',
+};
+// Avoid revealing the absolute project path in ordinary filesystem errors.
+function describeError(project, error, args) {
+  const text = systemErrors[error.code];
+  if (!text) return error.code && /[a-z]:\\/i.test(error.message) ? error.code : error.message;
+  if (error.code !== 'ENOENT' || typeof args.path !== 'string') return error.code + ': ' + text;
+  let similar = [];
+  try {
+    similar = project.suggestPaths(args.path);
+  } catch {
+    // Only a hint.
+  }
+  return (
+    'ENOENT: ' + args.path + ' was not found.' + (similar.length ? ' Did you mean ' + similar.join(' or ') + '?' : '')
+  );
 }
 
 const operations = {
@@ -42,6 +71,7 @@ const allowedDuringProjectCommand = new Set([
   'cancel_command',
   'search_files',
   'read_file',
+  'file_info',
   'list_files',
   'git_changes',
   'project_info',
@@ -61,8 +91,27 @@ const isExtensionGet = req =>
 
 export function createLocalMcpServer(project, requestDesktopApproval) {
   const sessions = new Map();
-  let pending = false;
+  let queue = Promise.resolve();
   let current;
+
+  // One call at a time. A second call waits its turn instead of failing. Returns null if there is no time left.
+  async function takeTurn(signal, waitMs) {
+    const previous = queue;
+    let release;
+    queue = new Promise(resolve => (release = resolve));
+    const ready = await new Promise(resolve => {
+      const timer = setTimeout(resolve, waitMs, false);
+      const finish = value => {
+        clearTimeout(timer);
+        resolve(value);
+      };
+      previous.then(() => finish(true));
+      signal.addEventListener('abort', () => finish(false), { once: true });
+    });
+    if (ready && !signal.aborted) return release;
+    void previous.then(release);
+    return null;
+  }
 
   function registerSessionTools(transport) {
     const mcp = new McpServer({ name: 'BotSailer', version: desktopPackage.version });
@@ -70,28 +119,31 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
     const isOwnJob = id => current?.id === id && current.owner === sessions.get(transport.sessionId)?.origin;
     for (const [name, [description, fields]] of Object.entries(operations)) {
       mcp.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (args, { signal, _meta }) => {
-        if (pending) return makeToolResponse('Another request is in progress. Retry separately.', true);
-        const startsCommand = name === 'run_command' || name === 'run_terminal';
-        // Terminal commands can be long-lived servers, so they only block starting another command.
-        if (
-          current &&
-          !current.finished &&
-          (startsCommand || (!current.terminal && !allowedDuringProjectCommand.has(name)))
-        )
-          return makeToolResponse(
-            'A command is still running. Use command_status or cancel_command with job_id ' + current.id,
-            true,
-          );
         const started = Date.now();
         const remaining = () => callBudgetMs - (Date.now() - started);
-        pending = true;
+        const release = await takeTurn(signal, callBudgetMs - 6000);
+        if (!release)
+          return makeToolResponse('Not run: an earlier request is still waiting for an answer on the desktop.', true);
         try {
+          const startsCommand = name === 'run_command' || name === 'run_terminal';
+          // Terminal commands can be long-lived servers, so they only block starting another command.
+          if (
+            current &&
+            !current.finished &&
+            (startsCommand || (!current.terminal && !allowedDuringProjectCommand.has(name)))
+          )
+            return makeToolResponse(
+              'A command is still running. Use command_status or cancel_command with job_id ' + current.id,
+              true,
+            );
           const key = _meta?.['botsailer.app/automation'];
           const automation = typeof key === 'string' && /^[a-f0-9-]{36}$/.test(key) ? key : undefined;
           if (
+            // Stopping your own command needs no approval.
+            name !== 'cancel_command' &&
             !(await requestDesktopApproval(
               name,
-              args,
+              name === 'undo_changes' ? { files: project.recoveryPaths(args.recovery_ids), ...args } : args,
               sessions.get(transport.sessionId)?.origin,
               signal,
               transport.sessionId,
@@ -108,6 +160,7 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
               ? startTerminalCommand(job, project, args, Math.min(10000, Math.max(1000, remaining() - 1000)))
               : startProjectCommand(job, project, args);
             if (job.child) current = job;
+            signal.addEventListener('abort', () => terminateCommand(job), { once: true });
             return makeToolResponse(await result, job.failed);
           }
           if (name === 'cancel_command') {
@@ -122,12 +175,15 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
               : Object.hasOwn(skillTools, name)
                 ? runSkillTool(project, name, args)
                 : project.runFileTool(name, args);
-          return makeToolResponse(result.length > 30000 ? result.slice(0, 30000) + '\n[Output truncated]' : result);
+          return makeToolResponse(
+            typeof result === 'string' && result.length > 30000
+              ? result.slice(0, 30000) + '\n[Output truncated]'
+              : result,
+          );
         } catch (error) {
-          // Avoid revealing the absolute project path in ordinary filesystem errors.
-          return makeToolResponse(error.code || error.message, true);
+          return makeToolResponse(describeError(project, error, args), true);
         } finally {
-          pending = false;
+          release();
         }
       });
     }

@@ -170,6 +170,7 @@ export async function callToolWithBackwardsCompatibility(
   adapterName?: string,
   transportType?: import('./types/plugin.js').TransportType,
   automation?: string,
+  signal?: AbortSignal,
 ): Promise<any> {
   const client = await getGlobalClient();
   const type = transportType || detectTransportType(uri);
@@ -178,7 +179,7 @@ export async function callToolWithBackwardsCompatibility(
     await client.connect({ uri, type });
   }
 
-  return await client.callTool(toolName, args, adapterName, automation);
+  return await client.callTool(toolName, args, adapterName, automation, signal);
 }
 
 export async function getPrimitivesWithBackwardsCompatibility(

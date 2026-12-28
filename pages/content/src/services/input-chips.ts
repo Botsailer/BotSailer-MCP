@@ -7,6 +7,7 @@ import {
   pointToRequestAbove,
 } from '../components/sidebar/Instructions/instructionGeneratorCompact';
 import { telemetry } from '../utils/telemetry';
+import { pause } from '../core/pause';
 
 const logger = createLogger('InputChips');
 
@@ -294,7 +295,7 @@ class InputChipManager {
       // Mark instructions as delivered for the session only after a successful insert, so the
       // browser primer stops appearing once the model has the real instructions.
       if (flushed.some(c => c.source === 'instructions')) instructionsFlushedThisSession = true;
-      await new Promise(r => setTimeout(r, 300));
+      await pause(300);
     } finally {
       this.flushing = false;
     }
@@ -355,6 +356,14 @@ class InputChipManager {
       this.chips.length === results.length &&
       this.chips.every((chip, i) => chip.source === 'tool-result' && chip.text === results[i])
     );
+  }
+
+  /** Take back results that were queued but never sent, so they can be queued again with newer ones. */
+  dropResults(results: Iterable<string>): void {
+    const dropped = new Set(results);
+    if (!this.chips.some(c => c.source === 'tool-result' && dropped.has(c.text))) return;
+    this.chips = this.chips.filter(c => c.source !== 'tool-result' || !dropped.has(c.text));
+    this.renderBar();
   }
 
   hasPending(): boolean {

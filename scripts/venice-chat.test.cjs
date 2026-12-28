@@ -5,48 +5,7 @@ const { resolve } = require('node:path');
 const { test } = require('node:test');
 const { chromium } = require('playwright');
 
-const call = [
-  { type: 'function_call_start', name: 'tool_lookup', call_id: 42 },
-  { type: 'description', text: 'Look up a test tool' },
-  { type: 'parameter', key: 'query', value: 'venice_test_tool' },
-  { type: 'function_call_end', call_id: 42 },
-]
-  .map(line => JSON.stringify(line))
-  .join('\n');
-
-function renderVeniceChatFixture(agent) {
-  const code = `<pre><code>${call}</code></pre>`;
-  const transcript = agent
-    ? `<div data-chat-turn-anchor="true"><div>
-         <div role="group"><div class="assistant-content prose" id="user">${code}</div></div>
-         <div><div class="assistant-content prose" id="reply"></div></div>
-       </div></div>`
-    : `<div class="chat-messages-content">
-         <div data-message-content="true"><div data-testid="user-message"><div class="prose" id="user">${code}</div></div></div>
-         <div data-message-content="true"><div class="prose" id="reply"></div></div>
-       </div>`;
-  const upload = agent
-    ? '<div data-testid="minds-chat-dropzone"><input type="file"></div>'
-    : '<input type="file" name="attachments">';
-  const controls = agent
-    ? '<div data-testid="minds-chat-input-actions"><button type="button">Attach</button><div><div role="progressbar" aria-valuenow="4"></div><button type="submit" data-testid="minds-chat-send-button">Send</button></div></div>'
-    : '<div><button type="submit" aria-label="Submit chat">Send</button></div>';
-  return `<!doctype html><body><main style="width:540px;margin:50px auto">
-    <form id="unrelated"><textarea></textarea><button type="submit">Save</button></form>
-    <textarea aria-hidden="true" hidden></textarea>
-    ${transcript}
-    <form id="chat">${upload}<textarea name="prompt-textarea"></textarea>${controls}</form>
-    </main><script>
-      localStorage.setItem('botsailer-ui-store', JSON.stringify({
-        state: { preferences: { autoDiscovery: false, autoInsertInstructions: false } }, version: 0
-      }));
-      window.sent = [];
-      document.addEventListener('submit', e => {
-        e.preventDefault();
-        window.sent.push([e.target.id, e.target.querySelector('textarea').value]);
-      });
-    </script></body>`;
-}
+const { call, renderVeniceChatFixture, launchWithSiteAccess } = require('./venice-fixture.cjs');
 
 test('Venice extension integration', async t => {
   const ext = resolve(__dirname, '../dist');
@@ -251,33 +210,7 @@ test('Venice extension integration', async t => {
 });
 
 test('Venice Autonomous batches tab reads and search errors and expires on navigation', async t => {
-  // Simulate site access only in a temporary extension/profile. All pages use local fixtures.
-  const fs = require('node:fs');
-  const ext = fs.mkdtempSync(resolve(require('node:os').tmpdir(), 'botsailer-browser-'));
-  fs.cpSync(resolve(__dirname, '../dist'), ext, { recursive: true });
-  const manifest = require(resolve(ext, 'manifest.json'));
-  manifest.host_permissions.push('<all_urls>');
-  delete manifest.optional_host_permissions;
-  fs.writeFileSync(resolve(ext, 'manifest.json'), JSON.stringify(manifest));
-  const context = await chromium.launchPersistentContext('', {
-    channel: 'chromium',
-    executablePath: process.env.CHROMIUM_PATH,
-    headless: true,
-    viewport: { width: 1920, height: 1000 },
-    ignoreDefaultArgs: ['--disable-extensions'],
-    args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext],
-  });
-  t.after(async () => {
-    await context.close();
-    fs.rmSync(ext, { recursive: true, force: true });
-  });
-  await context.route('**/*', route => {
-    const host = new URL(route.request().url()).hostname;
-    return route.fulfill({
-      contentType: 'text/html',
-      body: host === 'venice.ai' ? renderVeniceChatFixture(true) : '<title>Fixture tab</title>',
-    });
-  });
+  const context = await launchWithSiteAccess(t, () => '<title>Fixture tab</title>');
   const tab = await context.newPage();
   await tab.goto('https://example.org/');
   const page = await context.newPage();

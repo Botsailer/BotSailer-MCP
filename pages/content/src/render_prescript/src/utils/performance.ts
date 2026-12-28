@@ -26,13 +26,19 @@ export const debounce = <T extends (...args: any[]) => any>(
 /**
  * Schedule work that must run even when the tab is hidden.
  * requestAnimationFrame callbacks never fire in a backgrounded tab, which stalls
- * functional pipelines (event dispatch, execution/completion state). When hidden,
- * fall back to setTimeout (throttled to ~1s but still fires); otherwise use rAF.
+ * functional pipelines (event dispatch, execution/completion state). Use rAF while
+ * visible, with a timer behind it in case the tab is hidden before the next frame.
  */
 export const scheduleWork = (cb: () => void): void => {
-  if (document.visibilityState === 'hidden') {
-    setTimeout(cb, 0);
-  } else {
-    requestAnimationFrame(cb);
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    cb();
+  };
+  if (document.visibilityState === 'hidden') setTimeout(run, 0);
+  else {
+    requestAnimationFrame(run);
+    setTimeout(run, 250);
   }
 };

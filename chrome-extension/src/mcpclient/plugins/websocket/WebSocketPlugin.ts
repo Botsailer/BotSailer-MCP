@@ -193,7 +193,13 @@ export class WebSocketPlugin implements ITransportPlugin {
     }
   }
 
-  async callTool(client: Client, toolName: string, args: any): Promise<any> {
+  async callTool(
+    client: Client,
+    toolName: string,
+    args: any,
+    _automation?: string,
+    signal?: AbortSignal,
+  ): Promise<any> {
     if (!this.isConnected()) {
       throw new Error('WebSocket Plugin: Not connected');
     }
@@ -201,7 +207,7 @@ export class WebSocketPlugin implements ITransportPlugin {
     logger.debug(`Calling tool: ${toolName}`);
 
     try {
-      const result = await client.callTool({ name: toolName, arguments: args });
+      const result = await client.callTool({ name: toolName, arguments: args }, undefined, { signal });
       logger.debug(`Tool call completed: ${toolName}`);
       return result;
     } catch (error) {

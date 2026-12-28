@@ -265,7 +265,8 @@ export const plainError = (name: string, message: string): string => {
   if (/mcpClient not found|client not (ready|initialized)/i.test(message)) {
     return 'Not ready yet. Reload the page and try again.';
   }
-  if (/timeout|timed out/i.test(message)) return 'Request timed out. Please try again.';
+  if (/timeout|timed out/i.test(message))
+    return 'No answer in time. The action may still have finished, so check before trying again.';
   if (isBrowserToolName(name)) {
     return isAccessError(message) ? 'Your AI does not have access to that page yet.' : message;
   }

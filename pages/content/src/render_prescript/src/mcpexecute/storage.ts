@@ -6,6 +6,7 @@
 
 // Define the interface for stored function execution data
 import { createLogger } from '@extension/shared/lib/logger';
+import { isNewChat } from '../../../core/venice-turn';
 
 const logger = createLogger('STORAGE_KEY');
 
@@ -331,6 +332,8 @@ export const getPreviousExecution = (
   callId: string,
   contentSignature: string,
 ): ExecutedFunction | null => {
+  // All new chats share this URL. A call from an earlier one says nothing about this one.
+  if (isNewChat()) return null;
   const currentUrl = window.location.href;
   const storage = getURLBasedStorage();
 

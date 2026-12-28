@@ -1,3 +1,5 @@
+import { fitArguments } from './fit-arguments';
+import { pause } from './pause';
 import { isBrowserToolName } from '@extension/storage';
 import { contextBridge } from './context-bridge';
 import { useConnectionStore } from '../stores/connection.store';
@@ -7,6 +9,9 @@ import type { ServerConfig, ConnectionStatus } from '../types/stores';
 import { logMessage } from '../utils/helpers';
 import { pluginRegistry } from '../plugins';
 import { META_TOOLS, runMetaTool, TOOL_LOOKUP, listsAllTools } from './metaTools';
+
+const STOPPED =
+  'The user stopped this call. It may already have taken effect. Ask the user what to do next before you try it again.';
 
 // Wording that marks a tool error as an argument/validation failure worth
 // answering with the expected schema ("requires"/"must be one of" are the
@@ -406,7 +411,13 @@ class McpClient {
     toolName: string,
     args: Record<string, unknown>,
     // userApproved: true only when the user really clicked. expectedLabels: what the card showed, by step.
-    options?: { automation?: string; userApproved?: boolean; expectedLabels?: Record<string, string> },
+    // signal: aborted by the Stop button.
+    options?: {
+      automation?: string;
+      userApproved?: boolean;
+      expectedLabels?: Record<string, string>;
+      signal?: AbortSignal;
+    },
   ): Promise<any> {
     if (!this.isInitialized) {
       throw new Error('McpClient not initialized');
@@ -448,12 +459,13 @@ class McpClient {
     // Validate connection status before making the call.
     // Virtual browser_* tools execute locally in the background and work with no
     // MCP server connected — only gate real MCP tools on connection status.
-    const connectionStore = useConnectionStore.getState();
-    if (!isBrowserToolName(toolName) && connectionStore.status !== 'connected') {
+    if (!isBrowserToolName(toolName) && !(await this.waitUntilConnected(options?.signal))) {
       throw new Error(
-        `Not connected to MCP server. Current status: ${connectionStore.status}. Please check your connection.`,
+        `Not connected to MCP server. Current status: ${useConnectionStore.getState().status}. Please check your connection.`,
       );
     }
+    const schema = useToolStore.getState().availableTools.find(x => x.name === toolName)?.input_schema;
+    args = fitArguments(schema as Parameters<typeof fitArguments>[0], args ?? {});
 
     logMessage(`[McpClient] Calling tool: ${toolName} with args: ${JSON.stringify(args)}`);
 
@@ -462,14 +474,16 @@ class McpClient {
     // Generate execution ID for tracking
     const executionId = useToolStore.getState().startToolExecution(toolName, args);
 
+    const cancelId = crypto.randomUUID();
     try {
-      const result = await contextBridge.sendMessage(
+      const sent = contextBridge.sendMessage(
         'background',
         'mcp:call-tool',
         {
           toolName,
           args,
           adapterName,
+          cancelId,
           automation: options?.automation,
           userApproved: options?.userApproved === true,
           expectedLabels: options?.expectedLabels,
@@ -477,6 +491,7 @@ class McpClient {
         // Never resend: a slow POST, command or edit may already have run.
         { timeout: 30_000, retries: 0 },
       );
+      const result = await (options?.signal ? Promise.race([sent, this.stopped(options.signal, cancelId)]) : sent);
 
       logMessage(`[McpClient] Tool call successful: ${toolName}`);
 
@@ -518,8 +533,9 @@ class McpClient {
       // Check if this is a connection-related error
       // Browser tools run inside the extension: their failures say nothing about the computer connection.
       if (!isBrowserToolName(toolName) && this.isConnectionError(errorMessage)) {
-        logMessage(`[McpClient] Tool call failed due to connection issue, updating connection status`);
-        connectionStore.setDisconnected(`Tool call failed: ${errorMessage}`);
+        // One slow call is not a lost connection. Ask before blocking the calls that follow.
+        const status = await this.getCurrentConnectionStatus().catch(() => null);
+        if (!status?.isConnected) useConnectionStore.getState().setDisconnected(`Tool call failed: ${errorMessage}`);
       }
 
       // Schema-on-error: if this looks like a validation error and we know the
@@ -534,6 +550,30 @@ class McpClient {
 
       throw error;
     }
+  }
+
+  /** The background reconnects by itself, for example after its worker restarted. Give it a few seconds. */
+  private async waitUntilConnected(signal?: AbortSignal): Promise<boolean> {
+    const connected = () => useConnectionStore.getState().status === 'connected';
+    for (let attempt = 0; attempt < 4 && !connected(); attempt++) {
+      if (attempt) await pause(1000);
+      if (signal?.aborted) throw new Error(STOPPED);
+      const status = await this.getCurrentConnectionStatus().catch(() => null);
+      if (status?.isConnected && !connected()) useConnectionStore.getState().setConnected(Date.now());
+    }
+    return connected();
+  }
+
+  /** Rejects at once when the user stops the call, and tells the background to end it. */
+  private stopped(signal: AbortSignal, cancelId: string): Promise<never> {
+    return new Promise((_, reject) => {
+      const stop = () => {
+        void chrome.runtime.sendMessage({ type: 'botsailer:cancel-call', id: cancelId }).catch(() => {});
+        reject(new Error(STOPPED));
+      };
+      if (signal.aborted) stop();
+      else signal.addEventListener('abort', stop, { once: true });
+    });
   }
 
   /**

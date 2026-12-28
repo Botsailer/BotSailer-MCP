@@ -1,6 +1,7 @@
 import type { FunctionInfo } from '../core/types';
 import { CONFIG } from '../core/config';
 import { createLogger } from '@extension/shared/lib/logger';
+import { readRecords } from './jsonRecords';
 
 /**
  * JSON function call line types
@@ -29,42 +30,6 @@ interface JSONFunctionState {
   parameterCount: number;
   lines: JSONFunctionLine[];
 }
-
-/**
- * Parse a single line of JSON function call
- */
-const parseJSONLine = (line: string): JSONFunctionLine | null => {
-  try {
-    const trimmed = line.trim();
-    if (!trimmed) return null;
-
-    // First try: strip language tags (fast path for clean content)
-    let cleaned = stripLanguageTags(trimmed);
-
-    // If cleaned content doesn't start with { or [, extract JSON directly
-    // This handles localized UI labels like "json复制代码{...}"
-    if (cleaned && !cleaned.startsWith('{') && !cleaned.startsWith('[')) {
-      // Find first { or [ and try to extract from there
-      const jsonStart = cleaned.search(/[\[{]/);
-      if (jsonStart > 0) {
-        cleaned = cleaned.substring(jsonStart);
-      }
-    }
-
-    if (!cleaned) return null;
-
-    const parsed = JSON.parse(cleaned);
-
-    // Validate it's a function call line
-    if (!parsed.type || typeof parsed.type !== 'string') {
-      return null;
-    }
-
-    return parsed as JSONFunctionLine;
-  } catch (e) {
-    return null;
-  }
-};
 
 /**
  * Strip Language tags and prefixes from a line
@@ -98,156 +63,10 @@ export const stripLanguageTags = (line: string): string => {
   return cleaned;
 };
 
-/**
- * Extract JSON objects/arrays directly from content using bracket matching.
- * Ignores any surrounding text (localized UI labels, language tags, etc.)
- * This is language-agnostic and handles any prefix/suffix around JSON.
- */
-export const extractJSONObjects = (content: string): string[] => {
-  const objects: string[] = [];
-  let i = 0;
-
-  while (i < content.length) {
-    // Find start of JSON object or array
-    if (content[i] === '{' || content[i] === '[') {
-      const startChar = content[i];
-      const endChar = startChar === '{' ? '}' : ']';
-      const startIndex = i;
-      let depth = 1;
-      let inString = false;
-      let escapeNext = false;
-      i++;
-
-      while (i < content.length && depth > 0) {
-        const char = content[i];
-
-        if (escapeNext) {
-          escapeNext = false;
-        } else if (char === '\\' && inString) {
-          escapeNext = true;
-        } else if (char === '"') {
-          inString = !inString;
-        } else if (!inString) {
-          if (char === startChar) depth++;
-          else if (char === endChar) depth--;
-        }
-        i++;
-      }
-
-      if (depth === 0) {
-        const jsonStr = content.substring(startIndex, i);
-        // Validate it's actually JSON with expected structure
-        try {
-          const parsed = JSON.parse(jsonStr);
-          // For function calls, ensure it has a 'type' field or is an array
-          if (parsed.type || Array.isArray(parsed)) {
-            objects.push(jsonStr);
-          }
-        } catch {
-          // Not valid JSON, skip
-        }
-      }
-    } else {
-      i++;
-    }
-  }
-
-  return objects;
-};
-
-/**
- * Extract clean content for display - finds all JSON objects and joins them.
- * Use this to sanitize content that may contain localized UI labels.
- */
+/** The call's own JSON, without labels the site puts around it. */
 export const extractCleanContent = (content: string): string => {
-  const jsonObjects = extractJSONObjects(content);
-  if (jsonObjects.length > 0) {
-    return jsonObjects.join('\n');
-  }
-
-  // Fallback: if no valid JSON found, return original with basic cleanup
-  return content.trim();
-};
-
-/**
- * Reconstruct complete JSON objects from pretty-printed multi-line format
- * Converts multi-line formatted JSON into compact single-line JSON objects
- *
- * Example input:
- *   {
- *     "type": "function_call_start",
- *     "name": "foo"
- *   }
- *
- * Example output:
- *   {"type": "function_call_start", "name": "foo"}
- */
-function reconstructJSONObjects(lines: string[]): string[] {
-  const reconstructed: string[] = [];
-  let currentObject = '';
-  let braceDepth = 0;
-  let inObject = false;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue; // Skip empty lines
-
-    // Count braces to track object boundaries
-    for (const char of trimmed) {
-      if (char === '{') {
-        braceDepth++;
-        inObject = true;
-      } else if (char === '}') {
-        braceDepth--;
-      }
-    }
-
-    // Accumulate lines for current object (join with space)
-    currentObject += (currentObject ? ' ' : '') + trimmed;
-
-    // When braces balance back to 0, we have a complete object
-    if (inObject && braceDepth === 0) {
-      reconstructed.push(currentObject);
-      currentObject = '';
-      inObject = false;
-    }
-  }
-
-  // If there's leftover content (incomplete object), add it
-  if (currentObject.trim()) {
-    reconstructed.push(currentObject);
-  }
-
-  return reconstructed;
-}
-
-/**
- * Normalize raw JSONL content into one-object-per-line strings.
- * Handles the three wire formats the model/UI produce: newline-delimited,
- * multiple objects on a single line, and pretty-printed multi-line objects.
- * Extracted so both containsJSONFunctionCalls and splitJSONFunctionSegments
- * share the exact same line reconstruction (no forked logic).
- */
-export const normalizeJSONLines = (content: string): string[] => {
-  let lines = content.split(/\r?\n|\u2028|\u2029/);
-
-  const isSingleLineFormat = lines.length === 1 && (content.match(/\{/g) || []).length > 1;
-  const isPrettyPrinted =
-    lines.length > 1 &&
-    (content.includes('{\n') || content.includes('{ \n') || lines.some(line => line.trim() === '{'));
-
-  if (isSingleLineFormat) {
-    const splitContent = content.split(/\}\s*\{/);
-    lines = splitContent.map((part, index, array) => {
-      if (index === 0) return part + '}';
-      if (index === array.length - 1) return '{' + part;
-      return '{' + part + '}';
-    });
-  } else if (isPrettyPrinted) {
-    lines = reconstructJSONObjects(lines);
-  }
-
-  return lines;
+  const records = readRecords(content);
+  return records.length ? records.map(r => r.text).join('\n') : content.trim();
 };
 
 /**
@@ -258,27 +77,22 @@ export const normalizeJSONLines = (content: string): string[] => {
  * dropped. Single-group blocks yield a single segment (back-compat).
  */
 export const splitJSONFunctionSegments = (content: string): string[] => {
-  const lines = normalizeJSONLines(content);
   const segments: string[] = [];
   let current: string[] | null = null;
 
-  for (const line of lines) {
-    const parsed = parseJSONLine(line);
-    const type = parsed?.type;
-
-    if (type === 'function_call_start') {
+  for (const { text, value } of readRecords(content)) {
+    if (value?.type === 'function_call_start') {
       // Defensive: a new start without a preceding end closes the prior open group.
       if (current) segments.push(current.join('\n'));
-      current = [line];
+      current = [text];
     } else if (current) {
-      // Include every line (even unparseable streaming fragments) in the open group.
-      current.push(line);
-      if (type === 'function_call_end') {
+      // Include every part (even unreadable or streaming fragments) in the open group.
+      current.push(text);
+      if (value?.type === 'function_call_end') {
         segments.push(current.join('\n'));
         current = null;
       }
     }
-    // Lines before the first start (current === null) are dropped.
   }
 
   if (current) segments.push(current.join('\n'));
@@ -286,22 +100,13 @@ export const splitJSONFunctionSegments = (content: string): string[] => {
   return segments;
 };
 
-/**
- * Analyze a single function-call segment (built on parseJSONLine — no forked regexes).
- */
+/** Describe a single function-call segment. */
 export const analyzeJSONSegment = (
   segment: string,
-): { functionName: string | null; callId: string | null; description: string | null; isComplete: boolean } => {
-  const info = extractJSONFunctionInfo(segment);
-  let isComplete = false;
-  for (const line of segment.split('\n')) {
-    if (parseJSONLine(line)?.type === 'function_call_end') {
-      isComplete = true;
-      break;
-    }
-  }
-  return { functionName: info.functionName, callId: info.callId, description: info.description, isComplete };
-};
+): { functionName: string | null; callId: string | null; description: string | null; isComplete: boolean } => ({
+  ...extractJSONFunctionInfo(segment),
+  isComplete: readRecords(segment).some(r => r.value?.type === 'function_call_end'),
+});
 
 /**
  * Check if content contains JSON-style function calls
@@ -363,20 +168,8 @@ export const containsJSONFunctionCalls = (block: HTMLElement): FunctionInfo => {
     }
   }
 
-  // Priority 4: Use raw textContent but extract JSON objects directly
-  if (!content) {
-    const rawContent = block.textContent?.trim() || '';
-    // Use extractJSONObjects to get clean JSON from potentially polluted content
-    const jsonObjects = extractJSONObjects(rawContent);
-    if (jsonObjects.length > 0) {
-      content = jsonObjects.join('\n');
-      if (CONFIG.debug) {
-        logger.debug('[JSON Parser] Extracted', jsonObjects.length, 'JSON objects from raw content');
-      }
-    } else {
-      content = rawContent;
-    }
-  }
+  // Priority 4: the element's own text. readRecords skips labels around the JSON.
+  if (!content) content = block.textContent?.trim() || '';
 
   const result: FunctionInfo = {
     hasFunctionCalls: false,
@@ -452,27 +245,18 @@ export const containsJSONFunctionCalls = (block: HTMLElement): FunctionInfo => {
     lines: [],
   };
 
-  // Parse line by line - shared normalization (newline / single-line / pretty-printed)
-  const lines = normalizeJSONLines(content);
   let hasPartialJSON = false;
 
   // Count starts vs ends so multi-group blocks report completion correctly.
   let startCount = 0;
   let endCount = 0;
 
-  for (const line of lines) {
-    const parsed = parseJSONLine(line);
-    if (!parsed) {
-      // Check if line looks like incomplete JSON
-      const trimmed = line.trim();
-      if (trimmed.startsWith('{') && !trimmed.endsWith('}')) {
-        hasPartialJSON = true;
-        if (CONFIG.debug) {
-          logger.debug('[JSON Parser] Detected partial JSON line:', trimmed.substring(0, 50));
-        }
-      }
+  for (const { value } of readRecords(content)) {
+    if (!value) {
+      hasPartialJSON = true;
       continue;
     }
+    const parsed = value as JSONFunctionLine;
 
     state.lines.push(parsed);
 
@@ -538,48 +322,22 @@ export const extractJSONFunctionInfo = (
   callId: string | null;
   description: string | null;
 } => {
-  const lines = content.split('\n');
   let functionName: string | null = null;
   let callId: string | null = null;
   let description: string | null = null;
 
-  for (const line of lines) {
-    const parsed = parseJSONLine(line);
-    if (!parsed) {
-      // Try to extract from partial JSON line
-      let trimmed = line.trim();
-      // Strip language tags and copy-code prefixes before checking
-      // IMPORTANT: Order matters! Longer language names must come first (e.g., jsonl before json)
-      trimmed = trimmed.replace(
-        /^(javascript|typescript|markdown|csharp|kotlin|python|jsonl|bash|rust|java|scala|swift|shell|json|text|perl|yaml|toml|html|ruby|cpp|php|lua|css|sql|yml|ini|xml|ts|js|py|sh|md|cs|go|rb|c|r)(\s*copy(\s*code)?)?\s*/i,
-        '',
-      );
-
-      if (trimmed.startsWith('{') && trimmed.includes('"type"') && trimmed.includes('function_call_start')) {
-        // Try to extract name from partial JSON
-        const nameMatch = trimmed.match(/"name"\s*:\s*"([^"]+)"/);
-        if (nameMatch) {
-          functionName = nameMatch[1];
-        }
-        const callIdMatch = trimmed.match(/"call_id"\s*:\s*(\d+|"[^"]+")/);
-        if (callIdMatch) {
-          callId = callIdMatch[1].replace(/"/g, '');
-        }
-      }
-      continue;
+  for (const { text, value } of readRecords(content)) {
+    if (value?.type === 'function_call_start') {
+      functionName = value.name || null;
+      callId = value.call_id?.toString() || null;
+    } else if (value?.type === 'description') {
+      description = value.text || null;
+    } else if (!value && text.includes('function_call_start')) {
+      // Still arriving: show what is there.
+      functionName = text.match(/"name"\s*:\s*"([^"]+)"/)?.[1] ?? functionName;
+      callId = text.match(/"call_id"\s*:\s*(\d+|"[^"]+")/)?.[1].replace(/"/g, '') ?? callId;
     }
-
-    if (parsed.type === 'function_call_start') {
-      functionName = parsed.name || null;
-      callId = parsed.call_id?.toString() || null;
-    } else if (parsed.type === 'description') {
-      description = parsed.text || null;
-    }
-
-    // Early exit once we have all info
-    if (functionName && callId && description) {
-      break;
-    }
+    if (functionName && callId && description) break;
   }
 
   return { functionName, callId, description };
@@ -598,19 +356,12 @@ export const extractJSONParameters = (content: string): Record<string, any> => {
     return parameters;
   }
 
-  const lines = content.split('\n');
-
-  // First pass: Extract from complete, parseable JSON lines
-  for (const line of lines) {
-    const parsed = parseJSONLine(line);
-    if (!parsed) continue;
-
-    if (parsed.type === 'parameter' && parsed.key) {
-      parameters[parsed.key] = parsed.value ?? ''; // Ensure value is never undefined
-    }
+  const records = readRecords(content);
+  for (const { value } of records) {
+    if (value?.type === 'parameter' && value.key) parameters[value.key] = value.value ?? ''; // never undefined
   }
 
-  // Second pass: Fallback regex extraction for incomplete/streaming parameter lines
+  // Second pass, for display while a long value arrives. A call with such a part never runs: see describeCallProblem.
   // This handles cases where parameter values are long and arrive in chunks
   // Pattern matches: {"type": "parameter", "key": "keyname", "value": "partial content...
   // Even if the closing quote and brace are missing (streaming incomplete JSON)
@@ -618,7 +369,11 @@ export const extractJSONParameters = (content: string): Record<string, any> => {
   const parameterPattern = /"type"\s*:\s*"parameter"[^}]*"key"\s*:\s*"([^"]+)"[^}]*"value"\s*:\s*"((?:[^"\\]|\\.)*)/g;
 
   let match;
-  while ((match = parameterPattern.exec(content)) !== null) {
+  const unread = records
+    .filter(r => !r.value)
+    .map(r => r.text)
+    .join('\n');
+  while ((match = parameterPattern.exec(unread)) !== null) {
     const key = match[1];
     const value = match[2];
 
@@ -646,26 +401,4 @@ export const extractJSONParameters = (content: string): Record<string, any> => {
   }
 
   return parameters;
-};
-
-/**
- * Check if JSON function call is streaming (incomplete)
- */
-export const isJSONFunctionStreaming = (content: string): boolean => {
-  const lines = content.split('\n');
-  let hasStart = false;
-  let hasEnd = false;
-
-  for (const line of lines) {
-    const parsed = parseJSONLine(line);
-    if (!parsed) continue;
-
-    if (parsed.type === 'function_call_start') {
-      hasStart = true;
-    } else if (parsed.type === 'function_call_end') {
-      hasEnd = true;
-    }
-  }
-
-  return hasStart && !hasEnd;
 };

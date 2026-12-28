@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { walkProjectFiles } from './project-inspection.mjs';
+import { walkProjectFiles } from './file-search.mjs';
 import { ProjectWorkspace } from './workspace-files.mjs';
 
 // The compact chat prompt shows only the first sentence, up to 120 characters.

@@ -35,6 +35,7 @@ import {
   listAccessibleTabs,
   readAccessibleTab,
 } from './browser-tools/tool-router';
+import { forgetOpenedTabs } from './browser-tools/autonomous-tabs';
 import { AI_PLATFORMS, browserBridgeStorage, isActTool, type AiPlatformId } from '@extension/storage';
 import {
   registerCaptureHandlers,
@@ -783,6 +784,11 @@ async function startChat(platform: AiPlatformId): Promise<void> {
 let grantWindowId: number | undefined;
 let grantWindowPage: string | undefined;
 
+// Tool calls in progress, so the Stop button can end them. Keyed by tab and the ID the page gave the call.
+const runningCalls = new Map<string, AbortController>();
+const callKey = (sender: chrome.runtime.MessageSender, id: unknown) =>
+  typeof id === 'string' && id ? sender.tab?.id + ':' + id : undefined;
+
 // The isolated content script retains the matching grant only for one chat.
 function automationKey(sender: chrome.runtime.MessageSender) {
   if (
@@ -795,6 +801,7 @@ function automationKey(sender: chrome.runtime.MessageSender) {
 }
 chrome.tabs.onRemoved.addListener(id => {
   void chrome.storage.session.remove('botsailer:autonomous:' + id);
+  void forgetOpenedTabs(id);
 });
 
 // --- Enhanced Message Handling ---
@@ -809,11 +816,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     from: sender.tab ? `tab-${sender.tab.id}` : 'extension',
   });
 
+  // Timers in a background tab can slip to one a minute. This worker's do not. See content core/pause.ts.
+  if (message.type === 'botsailer:wait') {
+    if (!sender.tab) return false;
+    setTimeout(() => sendResponse(true), Math.min(Math.max(Number(message.ms) || 0, 0), 20000));
+    return true; // Async response
+  }
+  if (message.type === 'botsailer:cancel-call') {
+    runningCalls.get(callKey(sender, message.id) ?? '')?.abort();
+    return false;
+  }
   if (message.type === 'botsailer:stop-autonomous') {
     const key = automationKey(sender);
     if (key)
       void chrome.storage.session.get(key).then(data => {
-        if (data[key] === message.id) void chrome.storage.session.remove(key);
+        if (data[key] !== message.id) return;
+        void chrome.storage.session.remove(key);
+        void forgetOpenedTabs(sender.tab!.id!);
+        void chrome.tabs.update(sender.tab!.id!, { autoDiscardable: true }).catch(() => {});
       });
     return false;
   }
@@ -821,6 +841,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const key = automationKey(sender);
     if (!key) return false;
     const id = crypto.randomUUID();
+    // Memory Saver must not unload the chat while it works in the background.
+    void chrome.tabs.update(sender.tab!.id!, { autoDiscardable: false }).catch(() => {});
+    void forgetOpenedTabs(sender.tab!.id!);
     chrome.storage.session.set({ [key]: id }).then(
       () => sendResponse(id),
       () => sendResponse(null),
@@ -1029,84 +1052,101 @@ async function handleMcpMessage(
           throw new Error('Tool name is required');
         }
 
-        const key = automationKey(sender);
-        const id = (payload as { automation?: string }).automation;
-        const automation =
-          key && typeof id === 'string' && id && (await chrome.storage.session.get(key))[key] === id ? id : undefined;
-        if (id && !automation) throw new Error('Autonomous session expired. Enable it again in Tools.');
-        if (
-          !automation &&
-          isActTool(toolName) &&
-          (payload as { userApproved?: boolean }).userApproved !== true &&
-          (toolName === 'web_search' || (await browserBridgeStorage.get()).askBeforeActing !== false)
-        ) {
-          throw new Error('This action needs your OK. Click Allow on the card to run it.');
-        }
-
-        // Virtual browser tools execute locally in the background, not over MCP.
-        const isBrowserTool = isBrowserToolName(toolName);
-        const where = sender.url ?? sender.tab?.url;
-        const callStart = Date.now();
-        const callCtx = () => ({
-          transport: connectionType,
-          proxy_version: lastProxyVersion,
-          duration: msBucket(Date.now() - callStart),
-        });
+        const cancelKey = callKey(sender, (payload as { cancelId?: string }).cancelId);
+        const controller = new AbortController();
+        if (cancelKey) runningCalls.set(cancelKey, controller);
         try {
-          if (isBrowserTool) {
-            logger.debug(`Executing local browser tool: ${toolName}`);
-            const { expectedLabels } = payload as { expectedLabels?: Record<string, string> };
-            result = await dispatchBrowserTool(toolName, args || {}, sender, expectedLabels);
-          } else {
-            logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
-            const endpoint = getServerUrl();
-            const local = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+\/sse$/.test(endpoint);
-            result = await callToolWithBackwardsCompatibility(
-              endpoint,
-              toolName,
-              args || {},
-              adapterName,
-              undefined,
-              local ? automation : undefined,
-            );
+          const key = automationKey(sender);
+          const id = (payload as { automation?: string }).automation;
+          const automation =
+            key && typeof id === 'string' && id && (await chrome.storage.session.get(key))[key] === id ? id : undefined;
+          if (id && !automation) throw new Error('Autonomous session expired. Enable it again in Tools.');
+          if (
+            !automation &&
+            isActTool(toolName) &&
+            (payload as { userApproved?: boolean }).userApproved !== true &&
+            (toolName === 'web_search' || (await browserBridgeStorage.get()).askBeforeActing !== false)
+          ) {
+            throw new Error('This action needs your OK. Click Allow on the card to run it.');
           }
-          logger.debug(`Tool call completed: ${toolName}`);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          const reason = failReason(message);
-          if (!isBrowserTool) void telemetry.conn.toolCall({ ok: false, reason, ms: Date.now() - callStart });
-          void telemetry.toolRun(isBrowserTool, false, where).then(() =>
-            telemetry.error('tool_failed', where, reason, {
-              ...(isBrowserTool ? {} : callCtx()),
-              kind: toolErrorKind(message),
-            }),
-          );
-          if (reason === 'not_found') {
-            // The AI used a name that does not exist (often without the "server." prefix): list the real ones
-            // in the error, so its next attempt can use a correct name.
-            const names = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), false, connectionType)
-              .then(p => normalizeTools(p).map(t => String(t.name)))
-              .catch(() => [] as string[]);
-            const all = [...names, ...(await listEnabledBrowserTools()).map(t => String(t.name))];
-            if (all.length && !all.includes(toolName)) throw new Error(toolNotFoundHint(toolName, all));
-          }
-          throw error;
-        }
-        const toolOk = result?.isError !== true;
-        if (!isBrowserTool)
-          void telemetry.conn.toolCall({
-            ok: toolOk,
-            reason: toolOk ? undefined : 'tool_error',
-            ms: Date.now() - callStart,
+
+          // Virtual browser tools execute locally in the background, not over MCP.
+          const isBrowserTool = isBrowserToolName(toolName);
+          const where = sender.url ?? sender.tab?.url;
+          const callStart = Date.now();
+          const callCtx = () => ({
+            transport: connectionType,
+            proxy_version: lastProxyVersion,
+            duration: msBucket(Date.now() - callStart),
           });
-        void telemetry.toolRun(isBrowserTool, toolOk, where).then(() =>
-          toolOk
-            ? undefined
-            : telemetry.error('tool_failed', where, 'tool_error', {
+          try {
+            controller.signal.throwIfAborted();
+            if (isBrowserTool) {
+              logger.debug(`Executing local browser tool: ${toolName}`);
+              const { expectedLabels } = payload as { expectedLabels?: Record<string, string> };
+              result = await dispatchBrowserTool(
+                toolName,
+                args || {},
+                sender,
+                expectedLabels,
+                !!automation,
+                controller.signal,
+              );
+            } else {
+              logger.debug(`Calling tool: ${toolName} from adapter: ${adapterName || 'unknown'}`);
+              const endpoint = getServerUrl();
+              const local = /^http:\/\/(?:localhost|127\.0\.0\.1):\d+\/sse$/.test(endpoint);
+              result = await callToolWithBackwardsCompatibility(
+                endpoint,
+                toolName,
+                args || {},
+                adapterName,
+                undefined,
+                local ? automation : undefined,
+                controller.signal,
+              );
+            }
+            logger.debug(`Tool call completed: ${toolName}`);
+          } catch (error) {
+            if (controller.signal.aborted) throw new Error('Stopped by the user.');
+            const message = error instanceof Error ? error.message : String(error);
+            const reason = failReason(message);
+            if (!isBrowserTool) void telemetry.conn.toolCall({ ok: false, reason, ms: Date.now() - callStart });
+            void telemetry.toolRun(isBrowserTool, false, where).then(() =>
+              telemetry.error('tool_failed', where, reason, {
                 ...(isBrowserTool ? {} : callCtx()),
-                kind: toolErrorKind(resultText(result)),
+                kind: toolErrorKind(message),
               }),
-        );
+            );
+            if (reason === 'not_found') {
+              // The AI used a name that does not exist (often without the "server." prefix): list the real ones
+              // in the error, so its next attempt can use a correct name.
+              const names = await getPrimitivesWithBackwardsCompatibility(getServerUrl(), false, connectionType)
+                .then(p => normalizeTools(p).map(t => String(t.name)))
+                .catch(() => [] as string[]);
+              const all = [...names, ...(await listEnabledBrowserTools()).map(t => String(t.name))];
+              if (all.length && !all.includes(toolName)) throw new Error(toolNotFoundHint(toolName, all));
+            }
+            throw error;
+          }
+          const toolOk = result?.isError !== true;
+          if (!isBrowserTool)
+            void telemetry.conn.toolCall({
+              ok: toolOk,
+              reason: toolOk ? undefined : 'tool_error',
+              ms: Date.now() - callStart,
+            });
+          void telemetry.toolRun(isBrowserTool, toolOk, where).then(() =>
+            toolOk
+              ? undefined
+              : telemetry.error('tool_failed', where, 'tool_error', {
+                  ...(isBrowserTool ? {} : callCtx()),
+                  kind: toolErrorKind(resultText(result)),
+                }),
+          );
+        } finally {
+          if (cancelKey) runningCalls.delete(cancelKey);
+        }
         break;
       }
 

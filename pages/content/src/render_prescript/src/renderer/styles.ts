@@ -1291,6 +1291,20 @@ const baseStyles = `
   }
   .function-block.theme-dark .result-timing { background-color: rgba(255,255,255,0.08); }
 
+  .stop-call-button {
+    padding: 4px 12px;
+    border: 1px solid var(--light-error);
+    border-radius: var(--border-radius-sm);
+    background: none;
+    color: var(--light-error);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .stop-call-button:hover { background-color: rgba(217, 48, 37, 0.1); }
+  .function-block.theme-dark .stop-call-button { border-color: var(--dark-error); color: var(--dark-error); }
+  .result-changes { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 11px; }
+
   /* Small ghost buttons in the result header/body */
   .result-copy-button,
   .result-expand-button,

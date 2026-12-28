@@ -9,7 +9,8 @@ if (process.platform !== 'win32') throw Error('Build the Windows executable on W
 const folder = resolve(import.meta.dirname, '../build');
 mkdirSync(folder, { recursive: true });
 const main = resolve(folder, 'BotSailer.cjs');
-const output = resolve(folder, 'BotSailer.exe');
+// Pass another file name to build while the helper is running.
+const output = resolve(folder, process.argv[2] ?? 'BotSailer.exe');
 const libDir = dirname(createRequire(import.meta.url).resolve('typescript'));
 const libraries = Object.fromEntries(
   readdirSync(libDir)
