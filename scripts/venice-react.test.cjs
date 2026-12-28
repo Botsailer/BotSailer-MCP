@@ -42,7 +42,7 @@ test('folded messages survive React updates', async t => {
     await t.test(kind, async t => {
       const page = await context.newPage();
       t.after(() => page.close());
-      page.setDefaultTimeout(5000);
+      page.setDefaultTimeout(15000);
       await page.goto(`https://venice.ai/chat/${kind}/demo`);
       await page.locator('#chat .mcp-main-button').waitFor();
       await page.addScriptTag({ content: bundle.outputFiles[0].text });

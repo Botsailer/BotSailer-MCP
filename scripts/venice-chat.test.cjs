@@ -5,7 +5,7 @@ const { resolve } = require('node:path');
 const { test } = require('node:test');
 const { chromium } = require('playwright');
 
-const { call, renderVeniceChatFixture, launchWithSiteAccess } = require('./venice-fixture.cjs');
+const { call, renderVeniceChatFixture, closeWelcomeTab, launchWithSiteAccess } = require('./venice-fixture.cjs');
 
 test('Venice extension integration', async t => {
   const ext = resolve(__dirname, '../dist');
@@ -24,13 +24,14 @@ test('Venice extension integration', async t => {
       body: renderVeniceChatFixture(route.request().url().includes('/agent')),
     }),
   );
+  await closeWelcomeTab(context);
 
   for (const kind of ['text', 'classic', 'agent']) {
     await t.test(kind, async t => {
       const page = await context.newPage();
       t.after(() => page.close());
       page.setDefaultTimeout(10000);
-      await page.goto(`https://venice.ai/chat/${kind}`);
+      await page.goto(`https://venice.ai/chat/${kind}`, { timeout: 30000 });
       const tools = page.locator('#chat .mcp-main-button');
       await tools.waitFor();
       await page.locator('#mcp-sidebar-shadow-host').waitFor({ state: 'attached' });

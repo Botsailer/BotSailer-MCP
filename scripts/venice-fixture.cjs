@@ -66,6 +66,20 @@ function renderVeniceChatFixture(agent) {
     </script></body>`;
 }
 
+/**
+ * A new install opens the welcome tab. On a slow machine it takes the foreground while a test loads its page,
+ * and clicks in that page then hang. Wait for the extension to get that far, and close the tab.
+ */
+async function closeWelcomeTab(context) {
+  const deadline = Date.now() + 30000;
+  for (;;) {
+    const welcome = context.pages().find(page => page.url().includes('/options/index.html'));
+    if (welcome) return welcome.close();
+    if (Date.now() > deadline) throw new Error('The extension did not open its welcome tab.');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+}
+
 /** Simulate site access only in a temporary extension/profile. All pages use local fixtures. */
 async function launchWithSiteAccess(t, body, helperUrl) {
   const ext = fs.mkdtempSync(resolve(tmpdir(), 'botsailer-browser-'));
@@ -110,6 +124,7 @@ async function launchWithSiteAccess(t, body, helperUrl) {
       return chrome.tabs.update(tab.id, { url: options.url });
     };
   });
+  await closeWelcomeTab(context);
   if (helperUrl) {
     const options = await context.newPage();
     await options.goto(new URL('/options/index.html', worker.url()).href);
@@ -178,5 +193,6 @@ module.exports = {
   openAutonomousChat,
   turnOnAutonomous,
   renderVeniceChatFixture,
+  closeWelcomeTab,
   launchWithSiteAccess,
 };
