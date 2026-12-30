@@ -74,6 +74,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
     concurrency: botsailer-release-${{ needs.build.outputs.tag }}
     steps:
       - uses: actions/download-artifact@v4
@@ -91,14 +92,6 @@ jobs:
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           sha256sum --check SHA256SUMS.txt
-          # Remove the six releases from before the 1.0.0 restart. Their tags no longer exist.
-          for id in 499355505 499370309 499392521 499407948 499420648 499463577; do
-            if gh api "repos/$GH_REPO/releases/$id" --silent 2>/dev/null; then
-              gh api -X DELETE "repos/$GH_REPO/releases/$id" --silent
-              echo "Deleted old release $id"
-              sleep 1
-            fi
-          done
           # A draft left behind by a deleted tag must not block publishing.
           if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
             echo "Release $TAG already exists. Keeping its assets unchanged."
@@ -111,3 +104,21 @@ jobs:
           gh release create "$TAG" BotSailer.exe BotSailer-*.zip SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "BotSailer $TAG" \
             --notes "On Windows, download and open BotSailer.exe. It includes the browser extension, shows how to add it to Brave, Chrome or Edge, and updates itself from this page. The EXE is not signed. The Chromium and Firefox extensions, complete source and SHA-256 checksums are available separately below."
+      - name: Remove the builds from before 1.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only once the new release is public and complete.
+          gh release view v1.1.0 --json isDraft,assets --jq 'if .isDraft or (.assets | length) != 6 then error("incomplete") else "v1.1.0 is ready" end'
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release delete v1.0.0 --cleanup-tag --yes
+          fi
+          for id in 18223761329 18070543969 17972923001 17972888676 17971543556 17970051132 17969063242 17968785475 17968221502 17966713988 17965438280; do
+            if gh api "repos/$GH_REPO/actions/artifacts/$id" --silent 2>/dev/null; then
+              gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id" --silent
+              echo "Deleted stored build $id"
+            fi
+          done
