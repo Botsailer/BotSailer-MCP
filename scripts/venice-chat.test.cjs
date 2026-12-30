@@ -35,6 +35,16 @@ test('Venice extension integration', async t => {
       const tools = page.locator('#chat .mcp-main-button');
       await tools.waitFor();
       await page.locator('#mcp-sidebar-shadow-host').waitFor({ state: 'attached' });
+      if (kind === 'agent') {
+        // The menu that opens on hover must not cover the button.
+        await tools.hover();
+        const menu = page.locator('.mcp-hover-overlay.visible');
+        await menu.waitFor();
+        const button = await tools.boundingBox();
+        assert.ok((await menu.evaluate(el => el.offsetTop + el.offsetHeight)) <= button.y);
+        await page.mouse.move(5, 5);
+        await menu.waitFor({ state: 'detached' });
+      }
       const prompt = page.locator('textarea[name="prompt-textarea"]');
       await prompt.fill('My existing draft');
 

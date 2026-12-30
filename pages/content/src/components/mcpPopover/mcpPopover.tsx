@@ -1095,7 +1095,8 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
     if (buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
       const overlayWidth = 150; // fixed width from CSS (updated for 4 buttons)
-      const overlayHeight = 180; // approximate height for 4 buttons
+      // Too small a guess puts the menu over the button and takes its clicks.
+      const overlayHeight = hoverOverlayRef.current?.offsetHeight || 220;
 
       // Calculate position above the button
       let x = rect.right - overlayWidth + 10; // Align to right edge with some offset
