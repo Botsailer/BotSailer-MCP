@@ -189,6 +189,7 @@ test('Venice Autonomous agent loop', { concurrency: 4 }, async t => {
         // Running the call again replaces the waiting result.
         await page.locator('.execute-button').last().click();
         await page.waitForTimeout(1500);
+        await page.locator('#chat #mcp-input-chips-host .chip').first().waitFor();
         assert.equal(await page.locator('#chat #mcp-input-chips-host .chip').count(), 1);
         await page.locator('#chat textarea').fill('');
         await waitForSent(page, 3);
