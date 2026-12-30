@@ -8,6 +8,7 @@ import { platformForUrl } from '@extension/storage';
 import { BaseAdapterPlugin } from './base-adapter';
 import type { AdapterCapability, AdapterPlugin, ChipAnchors } from '../plugin-types';
 import { inputChips } from '../../services/input-chips';
+import { NO_IMAGE_NOTE, withNote } from '../../services/result-images';
 import { useUIStore } from '../../stores/ui.store';
 import { failUnfinishedCall } from '../../render_prescript/src/renderer/components';
 import { MCPPopover } from '../../components/mcpPopover/mcpPopover';
@@ -41,6 +42,11 @@ interface Delivery {
   place: CallPlace;
   path: string;
   items: Map<Element, string>;
+  images: Map<Element, File>;
+  /** BotSailer's own files in the upload field. */
+  files: File[];
+  /** Venice did not take a picture, for example because the model cannot see. */
+  noImage?: boolean;
   changed: number;
   /** When something other than a running call or the AI's own answer started holding this up. */
   idle: number;
@@ -49,10 +55,11 @@ interface Delivery {
   gone: number;
   /** The results as they were put into the message box, and when. */
   queued?: { results: string[]; at: number };
-  attachment?: { file: File; note: string };
+  /** Set when the results themselves went into a file. The note is the message that goes with it. */
+  attachment?: { note: string };
   noFile?: boolean;
   /** What was already in the message box when another result arrived. It must be replaced, not sent. */
-  outdated?: { text: string; file?: File };
+  outdated?: { text: string; files: File[] };
   failures: number;
   retryAt: number;
 }
@@ -128,7 +135,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   }
 
   // Group a complete assistant turn, including slow or approval-gated calls.
-  queueToolResult(panel: Element, result: string): void {
+  queueToolResult(panel: Element, result: string, images: File[] = []): void {
     if (!panel.classList.contains('unfinished')) this.cutOff = 0;
     const place = placeOf(panel);
     const { mcpEnabled, preferences } = useUIStore.getState();
@@ -143,6 +150,8 @@ export class VeniceAdapter extends BaseAdapterPlugin {
         place,
         path: location.pathname,
         items: new Map(),
+        images: new Map(),
+        files: [],
         changed: 0,
         idle: 0,
         grew: { length: -1, at: 0 },
@@ -153,19 +162,29 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     }
     // The same call run again from a rebuilt card replaces its earlier result.
     for (const old of current.items.keys())
-      if (old !== panel && !old.isConnected && callKey(old) === callKey(panel)) current.items.delete(old);
+      if (old !== panel && !old.isConnected && callKey(old) === callKey(panel)) {
+        current.items.delete(old);
+        current.images.delete(old);
+      }
     current.items.set(panel, result);
+    // One picture per message. The newest shows how things are now.
+    if (images.length) current.images.set(panel, images.at(-1)!);
     current.changed = Date.now();
     current.idle = current.failures = current.retryAt = 0;
-    if (current.queued) {
-      inputChips.dropResults(current.queued.results);
-      const { attachment } = current;
-      current.outdated = { text: attachment?.note ?? expectedText(current.queued.results), file: attachment?.file };
-    }
-    current.queued = current.attachment = undefined;
+    this.unqueue(current);
     if (this.delivery === current) return;
     this.delivery = current;
     void this.deliver(current);
+  }
+
+  /** Start over with putting the results into the message box. */
+  private unqueue(d: Delivery): void {
+    if (d.queued) {
+      inputChips.dropResults(d.queued.results);
+      d.outdated = { text: d.attachment?.note ?? expectedText(d.queued.results), files: d.files };
+    }
+    d.queued = d.attachment = undefined;
+    d.files = [];
   }
 
   /** Keep trying until the results are sent. One missed step must never end the loop. */
@@ -269,35 +288,40 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       }
       if (input.value) return automation ? 'Waiting: send or clear your draft.' : true;
     }
-    const own = d.attachment?.file;
-    if (this.holdsFile(input.form, own)) return automation ? 'Waiting: send or remove your attached file.' : true;
-    if (!this.canSendResults(input, own)) return automation ? 'Waiting for the AI to finish its reply…' : true;
+    if (this.holdsFile(input.form, d.files)) return automation ? 'Waiting: send or remove your attached file.' : true;
+    if (!this.canSendResults(input, d.files)) return automation ? 'Waiting for the AI to finish its reply…' : true;
     if (d.attachment && !inserted) await this.insertText(d.attachment.note, { raw: true, targetElement: input });
     if (
       await this.submitForm(
         { formElement: input.form },
-        { delivery: d, results, place: d.place, automation, attachment: d.attachment },
+        { delivery: d, results, place: d.place, automation, attachment: d.attachment, files: d.files },
       )
     ) {
       this.markDelivered(d);
       return true;
     }
     d.failures++;
+    if (d.failures >= 2 && d.files.some(file => file.type.startsWith('image/'))) {
+      // The upload may never finish. The text of the result matters more than the picture.
+      d.noImage = true;
+      this.unqueue(d);
+      return false;
+    }
     d.retryAt = Date.now() + Math.min(500 * 2 ** d.failures, 8000);
     return false;
   }
 
   /** Take BotSailer's own earlier text and file back out. Anything the user changed stays. */
-  private clearOutdated(input: HTMLTextAreaElement, { text, file }: NonNullable<Delivery['outdated']>): void {
+  private clearOutdated(input: HTMLTextAreaElement, { text, files }: NonNullable<Delivery['outdated']>): void {
     if (input.value.trim() === text) {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '');
       input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
     }
-    if (!file || !input.form) return;
+    if (!files.length || !input.form) return;
     for (const button of input.form.querySelectorAll<HTMLButtonElement>(ATTACHED))
-      if (button.getAttribute('aria-label')?.includes(file.name)) button.click();
+      if (!this.isForeign(button.getAttribute('aria-label') ?? '', files)) button.click();
     for (const field of input.form.querySelectorAll<HTMLInputElement>('input[type=file]'))
-      if (field.files?.[0] === file) field.files = new DataTransfer().files;
+      if (field.files?.[0] && files.includes(field.files[0])) field.files = new DataTransfer().files;
   }
 
   private markDelivered(d: Delivery): void {
@@ -314,17 +338,29 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     if (items.every(([panel]) => panel.isConnected))
       items.sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
     const results = items.map(([, text]) => text);
+    const image = items.map(([panel]) => d.images.get(panel)).findLast(file => file);
+    if (image && !d.noImage && this.holdsFile(input.form!, []))
+      return d.automation ? 'Waiting: send or remove your attached file.' : true;
+    const picture = image && !d.noImage ? [image] : [];
+    if (image && d.noImage) results.push(withNote(results.pop()!, NO_IMAGE_NOTE));
     if (attachResultsAsFile() && !d.noFile && !input.value && !inputChips.hasPending() && this.canSendResults(input)) {
       const file = new File([results.join('\n\n')], 'BotSailer-' + Date.now() + '.txt', { type: 'text/plain' });
-      if (await this.attachFile(file)) {
+      if (this.attachFiles([file, ...picture])) {
+        d.files = [file, ...picture];
         d.attachment = {
-          file,
           note: `Continue with the ${plural(results.length, 'tool result')} attached in ${file.name}.`,
         };
         d.queued = { results, at: Date.now() };
         return false;
       }
       d.noFile = true;
+    }
+    if (picture.length) {
+      if (!this.attachFiles(picture)) {
+        d.noImage = true;
+        return false;
+      }
+      d.files = picture;
     }
     for (const text of results) {
       if (inputChips.tryCapture(this, text, { source: 'tool-result' })) continue;
@@ -370,29 +406,34 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       for (const file of e.target.files ?? []) this.pickedFiles.set(file, Date.now());
   };
 
+  /** Whether an attachment button names a file other than these. A picture can be shown without its name. */
+  private isForeign(label: string, own: File[]): boolean {
+    return !own.some(file => label.includes(file.name)) && (!own.length || /\.\w{2,5}\b/.test(label));
+  }
+
   /** Whether the message box holds a file that is not sent yet, other than BotSailer's own. */
-  private holdsFile(form: HTMLFormElement, own?: File): boolean {
+  private holdsFile(form: HTMLFormElement, own: File[]): boolean {
     const shown = Array.from(form.querySelectorAll(ATTACHED), el => el.getAttribute('aria-label') ?? '');
-    if (shown.some(label => !own || !label.includes(own.name))) return true;
+    if (shown.length > own.length || shown.some(label => this.isForeign(label, own))) return true;
     const files = Array.from(form.querySelectorAll<HTMLInputElement>('input[type=file]')).flatMap(field =>
       Array.from(field.files ?? []),
     );
     return files.some(file => {
-      if (file === own || this.wasSent(file)) return false;
+      if (own.includes(file) || this.wasSent(file)) return false;
       // Agent chats show every waiting file. One that is only left in the hidden field was sent or removed.
       if (!form.querySelector('[data-testid="minds-chat-attach-button"]')) return true;
       return Date.now() - (this.pickedFiles.get(file) ?? 0) < 5000 || !!form.textContent?.includes(file.name);
     });
   }
 
-  private canSendResults(input: HTMLTextAreaElement, ownFile?: File): boolean {
+  private canSendResults(input: HTMLTextAreaElement, ownFiles: File[] = []): boolean {
     const { mcpEnabled, preferences } = useUIStore.getState();
     return (
       mcpEnabled &&
       (!!autonomousId() || (preferences.autoSubmit && preferences.autoInsert)) &&
       !!input.form &&
       !generating(input.form) &&
-      !this.holdsFile(input.form, ownFile)
+      !this.holdsFile(input.form, ownFiles)
     );
   }
 
@@ -437,7 +478,8 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       results: string[];
       place: CallPlace;
       automation?: string;
-      attachment?: { file: File; note: string };
+      attachment?: { note: string };
+      files: File[];
     },
   ): Promise<boolean> {
     const input = this.findPromptTextarea();
@@ -448,10 +490,11 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     try {
       await inputChips.flushBeforeSubmit(this);
       const attachment = automatic?.attachment;
-      if (attachment) await pause(400);
+      const files = automatic?.files ?? [];
+      if (files.length) await pause(400);
       const expected = attachment?.note ?? (automatic && expectedText(automatic.results));
       // React mounts and enables Send asynchronously after receiving the prompt.
-      const deadline = Date.now() + (automatic?.automation ? 20000 : attachment ? 15000 : 5000);
+      const deadline = Date.now() + (automatic?.automation ? 20000 : files.length ? 15000 : 5000);
       do {
         if (
           !sameChat(path) ||
@@ -469,7 +512,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
             autonomousId() !== automatic.automation ||
             inputChips.hasPending() ||
             (attachment && !attachResultsAsFile()) ||
-            !this.canSendResults(input, attachment?.file) ||
+            !this.canSendResults(input, files) ||
             input.value.trim() !== expected)
         )
           return false;
@@ -478,12 +521,15 @@ export class VeniceAdapter extends BaseAdapterPlugin {
         );
         // Venice may clear the native input while showing an uploaded file chip.
         const attached =
-          !attachment ||
-          Array.from(form.querySelectorAll<HTMLInputElement>('input[type=file]')).some(
-            field => field.files?.[0] === attachment.file,
-          ) ||
-          Array.from(form.querySelectorAll('*')).some(
-            el => !el.contains(input) && el.textContent?.trim() === attachment.file.name,
+          form.querySelectorAll(ATTACHED).length >= files.length ||
+          files.every(
+            file =>
+              Array.from(form.querySelectorAll<HTMLInputElement>('input[type=file]')).some(field =>
+                Array.from(field.files ?? []).includes(file),
+              ) ||
+              Array.from(form.querySelectorAll('*')).some(
+                el => !el.contains(input) && el.textContent?.trim() === file.name,
+              ),
           );
         // Agent chats show context usage as a permanent progressbar beside Send. Uploads appear outside that row.
         const row = button?.closest('[data-testid="minds-chat-input-actions"]') ?? button?.parentElement;
@@ -516,12 +562,17 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   }
 
   async attachFile(file: File, options?: { inputElement?: HTMLInputElement }): Promise<boolean> {
+    return this.attachFiles([file], options?.inputElement);
+  }
+
+  private attachFiles(files: File[], inputElement?: HTMLInputElement): boolean {
     const field = this.findPromptTextarea()?.form?.querySelector<HTMLInputElement>(
       'input[type="file"][name="attachments"], [data-testid="minds-chat-dropzone"] input[type="file"]',
     );
-    if (!field || field.disabled || (options?.inputElement && options.inputElement !== field)) return false;
+    if (!field || field.disabled || (inputElement && inputElement !== field)) return false;
+    if (files.length > 1 && !field.multiple) return false;
     const transfer = new DataTransfer();
-    transfer.items.add(file);
+    for (const file of files) transfer.items.add(file);
     field.files = transfer.files;
     field.dispatchEvent(new Event('change', { bubbles: true }));
     return true;

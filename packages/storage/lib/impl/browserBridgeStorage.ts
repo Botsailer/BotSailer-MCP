@@ -74,7 +74,7 @@ export const AI_PLATFORMS: Record<AiPlatformId, AiPlatformDef> = {
     id: 'kimi',
     label: 'Kimi',
     newChatUrl: 'https://www.kimi.com/',
-    hostPatterns: ['kimi.com'],
+    hostPatterns: ['kimi.com', 'kimi.ai'],
   },
   qwen: {
     id: 'qwen',

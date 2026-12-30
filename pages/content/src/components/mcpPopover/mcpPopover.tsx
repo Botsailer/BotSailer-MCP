@@ -1469,15 +1469,13 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
               disabled={autonomous || autoExecuteDisabled}
               onChange={handleAutoExecute}
             />
-            {venice && (
-              <ToggleItem
-                id="autonomous-toggle"
-                label="Autonomous"
-                checked={autonomous}
-                disabled={!state.mcpEnabled}
-                onChange={(checked, event) => (checked ? void startAutonomous(event) : stopAutonomous())}
-              />
-            )}
+            <ToggleItem
+              id="autonomous-toggle"
+              label="Autonomous"
+              checked={autonomous}
+              disabled={!state.mcpEnabled}
+              onChange={(checked, event) => (checked ? void startAutonomous(event) : stopAutonomous())}
+            />
             {venice && autonomous && (
               <ToggleItem
                 id="file-results-toggle"
@@ -1488,11 +1486,9 @@ export const MCPPopover: React.FC<MCPPopoverProps> = ({ toggleStateManager, adap
               />
             )}
             <div style={{ fontSize: 11, lineHeight: 1.4, color: theme.secondaryText }}>
-              {venice
-                ? autonomous
-                  ? 'Runs and sends in this chat. Type AUTO once in the EXE for desktop tools. MANUAL revokes access.'
-                  : 'Autonomous runs enabled tools and sends results in this chat. Desktop needs one approval.'
-                : 'Auto mode runs tools and sends results. Search, desktop approvals and browser permissions still apply.'}
+              {autonomous
+                ? 'Runs and sends in this chat. To skip desktop questions too, turn on "Autonomous chats" in BotSailer.exe.'
+                : 'Auto mode still asks before searches and browser actions. Autonomous asks nothing in this chat.'}
             </div>
             <button
               className="mcp-instruction-btn"

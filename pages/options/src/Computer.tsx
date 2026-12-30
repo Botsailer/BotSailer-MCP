@@ -4,6 +4,7 @@ import { useStorage } from '@extension/shared';
 import { AI_PLATFORMS, browserBridgeStorage } from '@extension/storage';
 import { isWindowsHelper } from '@src/lib';
 import { getConnectionStatus, getServerConfig, getTools, trackStep, type ConnectionType } from '@src/mcp';
+import { UpdateNotice } from '@src/Update';
 import { cautionClass, CopyBox, linkClass, mutedClass, Page, primaryButtonClass } from '@src/ui';
 
 const Step = ({ n, title, done, children }: { n: number; title: string; done?: boolean; children: ReactNode }) => (
@@ -89,6 +90,7 @@ const Computer = () => {
           </a>
         </p>
       }>
+      <UpdateNotice />
       <div className="flex flex-col gap-3">
         <h1 className="text-3xl font-semibold tracking-tight">Connect apps and files on your computer</h1>
         <p className="text-lg leading-relaxed text-neutral-600 dark:text-neutral-300">
@@ -102,13 +104,11 @@ const Computer = () => {
         {windowsHelper && (
           <Step n={1} title="Open BotSailer.exe" done={connected}>
             <p className={mutedClass}>
-              In your copy of BotSailer, open the <code>build</code> folder. Double-click the helper and choose your
-              project, or drag the project folder onto the EXE. Keep its window open.
+              Double-click it and choose your project, or drag the project folder onto the EXE. Keep its window open.
             </p>
             <p className={cautionClass}>
-              Type Y in the helper to allow one request or press Enter to decline. In Venice Autonomous mode, AUTO
-              trusts the chat for this connection. Type MANUAL to revoke. Only run commands in trusted projects. Scripts
-              run with your Windows account permissions.
+              The window asks before each action. Its switches let chats run without asking. Only run commands in
+              trusted projects. Scripts run with your Windows account permissions.
             </p>
           </Step>
         )}

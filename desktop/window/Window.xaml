@@ -1,0 +1,232 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BotSailer" Width="500" Height="880" MinWidth="440" MinHeight="600"
+        WindowStartupLocation="CenterScreen" Background="#0B1524" Foreground="#EAF1FB"
+        FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Card" Color="#122036"/>
+    <SolidColorBrush x:Key="Line" Color="#21344F"/>
+    <SolidColorBrush x:Key="Text" Color="#EAF1FB"/>
+    <SolidColorBrush x:Key="Muted" Color="#9BAECA"/>
+    <SolidColorBrush x:Key="Teal" Color="#63E2D0"/>
+    <SolidColorBrush x:Key="Amber" Color="#FFC670"/>
+    <SolidColorBrush x:Key="Red" Color="#FF8A8A"/>
+
+    <Style x:Key="Focus">
+      <Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+        <Border Margin="-3" BorderBrush="#63E2D0" BorderThickness="2" CornerRadius="9"/>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <Style x:Key="CardBox" TargetType="Border">
+      <Setter Property="Background" Value="{StaticResource Card}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Padding" Value="16,12"/>
+    </Style>
+
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource Text}"/>
+      <Setter Property="Background" Value="#1C2E4A"/>
+      <Setter Property="BorderBrush" Value="#2F486B"/>
+      <Setter Property="Padding" Value="14,7"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value="0.86"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value="0.7"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{StaticResource Teal}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Teal}"/>
+      <Setter Property="Foreground" Value="#06231F"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <!-- A full-width row, so the label is part of the click target. -->
+    <Style x:Key="Switch" TargetType="ToggleButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <Grid Background="Transparent">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Margin="0,5,16,5">
+              <TextBlock x:Name="Label" Text="{TemplateBinding Content}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+              <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Foreground="{StaticResource Muted}"
+                         FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Border x:Name="Track" Grid.Column="1" Width="44" Height="24" CornerRadius="12" Background="#0B1524"
+                    BorderBrush="#5A7296" BorderThickness="1.5" VerticalAlignment="Center">
+              <Ellipse x:Name="Knob" Width="14" Height="14" Fill="#9BAECA" HorizontalAlignment="Left" Margin="4,0,0,0">
+                <Ellipse.RenderTransform><TranslateTransform x:Name="Slide"/></Ellipse.RenderTransform>
+              </Ellipse>
+            </Border>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Track" Property="Background" Value="{StaticResource Teal}"/>
+              <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Teal}"/>
+              <Setter TargetName="Knob" Property="Fill" Value="#06231F"/>
+              <Trigger.EnterActions><BeginStoryboard><Storyboard>
+                <DoubleAnimation Storyboard.TargetName="Slide" Storyboard.TargetProperty="X" To="19" Duration="0:0:0.14"/>
+              </Storyboard></BeginStoryboard></Trigger.EnterActions>
+              <Trigger.ExitActions><BeginStoryboard><Storyboard>
+                <DoubleAnimation Storyboard.TargetName="Slide" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.14"/>
+              </Storyboard></BeginStoryboard></Trigger.ExitActions>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="8"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="ScrollBar">
+          <Track x:Name="PART_Track" IsDirectionReversed="True">
+            <Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb">
+              <Border Background="#3A5378" CornerRadius="4" Margin="1"/>
+            </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          </Track>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid Margin="20,16,20,14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <DockPanel Margin="0,0,0,14">
+      <Image x:Name="Logo" Width="34" Height="34" DockPanel.Dock="Left"/>
+      <TextBlock Text="BotSailer" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,2" DockPanel.Dock="Left"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="{StaticResource Muted}" Margin="0,2,8,0"/>
+        <TextBlock x:Name="StatusText" Text="Starting" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+    </DockPanel>
+
+    <Border Grid.Row="1" Style="{StaticResource CardBox}" Margin="0,0,0,12">
+      <DockPanel>
+        <Button x:Name="ChooseProject" Content="Choose folder" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0"/>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock x:Name="ProjectName" Text="No project selected" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="ProjectPath" Text="Pick the folder the AI may work in." Foreground="{StaticResource Muted}" FontSize="12"
+                     Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <Border Grid.Row="2" x:Name="SwitchCard" Style="{StaticResource CardBox}" Margin="0,0,0,12">
+      <StackPanel>
+        <DockPanel>
+          <Button x:Name="AllOff" Content="Turn all off" DockPanel.Dock="Right" Padding="10,4" FontSize="12"/>
+          <TextBlock Text="Run without asking" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock x:Name="Notice" Text="BotSailer asks you before every action." Foreground="{StaticResource Muted}" FontSize="12"
+                   TextWrapping="Wrap" MinHeight="32" Margin="0,6,0,2" AutomationProperties.LiveSetting="Polite"/>
+        <ToggleButton x:Name="Autonomous" Style="{StaticResource Switch}" Content="Autonomous chats"
+                      Tag="Chats where you turned on Autonomous"/>
+        <ToggleButton x:Name="Everything" Style="{StaticResource Switch}" Content="All chats"
+                      Tag="Every chat that uses BotSailer in your browser"/>
+        <Border Height="1" Background="{StaticResource Line}" Margin="0,6,0,6"/>
+        <TextBlock x:Name="IncludeLabel" Text="For the chats above, also allow" Foreground="{StaticResource Muted}" FontSize="12"/>
+        <ToggleButton x:Name="Screen" Style="{StaticResource Switch}" Content="See the screen"
+                      Tag="Screenshots and the text in open windows"/>
+        <ToggleButton x:Name="Control" Style="{StaticResource Switch}" Content="Use the mouse and keyboard"
+                      Tag="Click and type in any app, including your browser"/>
+      </StackPanel>
+    </Border>
+
+    <!-- A request takes the place of the activity list, so nothing above it moves under the pointer. -->
+    <Border Grid.Row="3" x:Name="ActivityCard" Style="{StaticResource CardBox}">
+      <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+          <Button x:Name="OpenSetup" Content="Add to browser" DockPanel.Dock="Right" Padding="10,4" FontSize="12"/>
+          <TextBlock Text="Activity" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Grid>
+          <TextBlock x:Name="ActivityEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                     Text="Nothing yet. Open a chat with BotSailer on and ask it to do something."/>
+          <ScrollViewer x:Name="ActivityScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel x:Name="ActivityList"/>
+          </ScrollViewer>
+        </Grid>
+      </DockPanel>
+    </Border>
+
+    <Border Grid.Row="3" x:Name="SetupCard" Style="{StaticResource CardBox}" Visibility="Collapsed">
+      <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+          <Button x:Name="CloseSetup" Content="Close" DockPanel.Dock="Right" Padding="10,4" FontSize="12"/>
+          <TextBlock Text="Add BotSailer to your browser" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+          <StackPanel x:Name="SetupSteps" Margin="0,0,6,0">
+            <TextBlock TextWrapping="Wrap" Text="1. Open your browser, paste the copied address and press Enter."/>
+            <WrapPanel x:Name="Browsers" Margin="16,6,0,6"/>
+            <TextBlock TextWrapping="Wrap" Margin="0,2,0,8" Text="2. Turn on Developer mode on that page and leave it on."/>
+            <TextBlock TextWrapping="Wrap" Text="3. Click Load unpacked and paste the copied folder."/>
+            <Button x:Name="CopyFolder" Content="Copy folder" HorizontalAlignment="Left" Margin="16,6,0,6" Padding="12,5"/>
+            <TextBlock x:Name="SetupNote" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
+                       Text="Browsers only accept this step from you. Remove an older BotSailer there first."
+                       AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+
+    <Border Grid.Row="3" x:Name="RequestCard" Style="{StaticResource CardBox}" BorderBrush="{StaticResource Amber}" Visibility="Collapsed">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top">
+          <TextBlock x:Name="RequestTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>
+          <TextBlock x:Name="RequestSource" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,8" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <TextBlock x:Name="RequestWarning" Foreground="{StaticResource Amber}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,8"/>
+          <DockPanel>
+            <Button x:Name="Allow" Content="Allow" Style="{StaticResource Primary}" DockPanel.Dock="Right" Padding="20,7"/>
+            <Button x:Name="Always" Content="Always" DockPanel.Dock="Right" Margin="0,0,8,0"/>
+            <Button x:Name="Decline" Content="Decline" HorizontalAlignment="Left"/>
+          </DockPanel>
+          <Grid Height="3" Margin="0,10,0,0">
+            <Border Background="{StaticResource Line}" CornerRadius="1.5"/>
+            <Border x:Name="TimeLeft" Background="{StaticResource Amber}" CornerRadius="1.5" RenderTransformOrigin="0,0.5">
+              <Border.RenderTransform><ScaleTransform x:Name="TimeScale"/></Border.RenderTransform>
+            </Border>
+          </Grid>
+        </StackPanel>
+        <Border Background="#0B1524" CornerRadius="8" Padding="10,8">
+          <TextBox x:Name="RequestDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Text}"
+                   FontFamily="Consolas" FontSize="12.5" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                   AutomationProperties.Name="Details of the request"/>
+        </Border>
+      </DockPanel>
+    </Border>
+
+    <StackPanel Grid.Row="4" Margin="2,10,0,0">
+      <DockPanel>
+        <Button x:Name="Update" Content="Check for updates" DockPanel.Dock="Right" Padding="10,4" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"/>
+        <TextBlock x:Name="VersionText" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                   AutomationProperties.LiveSetting="Polite"/>
+      </DockPanel>
+      <TextBlock x:Name="Footer" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"/>
+    </StackPanel>
+  </Grid>
+</Window>

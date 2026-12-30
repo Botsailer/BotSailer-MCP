@@ -5,6 +5,7 @@ import { gitTools, planRestore, runGitTool } from './tools/git-tools.mjs';
 import { githubTools, runGitHubTool } from './tools/github-actions.mjs';
 import { skillTools, runSkillTool } from './tools/skills.mjs';
 import { httpTools, sendHttpRequest } from './tools/http-request.mjs';
+import { runScreenTool, screenTools } from './tools/screen.mjs';
 import http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -60,6 +61,7 @@ const operations = {
   ...typescriptTools,
   ...skillTools,
   ...httpTools,
+  ...screenTools,
   ...terminalTools,
   cancel_command: [
     'Stop a started command and every program it started, including one it left running in the background.',
@@ -87,6 +89,7 @@ const allowedDuringProjectCommand = new Set([
   'list_skills',
   'use_skill',
   'http_request',
+  ...Object.keys(screenTools),
 ]);
 
 // Chromium omits Origin on GET requests from an extension that has access to the site (such as "all sites").
@@ -105,7 +108,8 @@ function describeRequest(project, name, args) {
   return args;
 }
 
-export function createLocalMcpServer(project, requestDesktopApproval) {
+/** screen runs the screen tools. onConnections and onResult keep the window up to date. */
+export function createLocalMcpServer(project, requestDesktopApproval, { screen, onConnections, onResult } = {}) {
   const sessions = new Map();
   let queue = Promise.resolve();
   let current;
@@ -145,7 +149,8 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
         const release = await takeTurn(signal, callBudgetMs - 6000);
         if (!release)
           return makeToolResponse('Not run: an earlier request is still waiting for an answer on the desktop.', true);
-        try {
+        let approved = false;
+        const run = async () => {
           const startsCommand = name === 'run_command' || name === 'run_terminal';
           // Terminal commands can be long-lived servers, so they only block starting another command.
           if (
@@ -175,8 +180,10 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
             ))
           )
             return makeToolResponse('Declined or timed out on the desktop.', true);
+          approved = name !== 'cancel_command';
           if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
           if (name === 'http_request') return makeToolResponse(await sendHttpRequest(args, signal, remaining()));
+          if (Object.hasOwn(screenTools, name)) return await runScreenTool(screen, name, args, signal, remaining());
           if (name === 'github_actions')
             return makeToolResponse(await runGitHubTool(project, args, signal, remaining()));
           if (startsCommand) {
@@ -213,8 +220,11 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
               ? result.slice(0, 30000) + '\n[Output truncated]'
               : result,
           );
-        } catch (error) {
-          return makeToolResponse(describeError(project, error, args), true);
+        };
+        try {
+          const response = await run().catch(error => makeToolResponse(describeError(project, error, args), true));
+          if (approved) onResult?.(name, !response.isError);
+          return response;
         } finally {
           release();
         }
@@ -274,10 +284,12 @@ export function createLocalMcpServer(project, requestDesktopApproval) {
         const transport = new SSEServerTransport('/messages', res);
         const mcp = registerSessionTools(transport);
         sessions.set(transport.sessionId, { transport, origin });
+        onConnections?.(sessions.size);
         const heartbeat = setInterval(() => res.write(': alive\n\n'), 15000);
         res.once('close', () => {
           clearInterval(heartbeat);
           sessions.delete(transport.sessionId);
+          onConnections?.(sessions.size);
         });
         await mcp.connect(transport);
         if (origin) console.log('Connected', origin);

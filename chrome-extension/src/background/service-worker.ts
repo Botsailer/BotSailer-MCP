@@ -65,6 +65,7 @@ import type {
   HeartbeatResponseBroadcast,
 } from '../../../pages/content/src/types/messages';
 import { createLogger } from '@extension/shared/lib/logger';
+import { runUpdateCheck } from '@extension/shared/lib/self-update';
 
 // Default MCP server URLs
 
@@ -174,11 +175,16 @@ let pendingConnectReport = false; // sent with the tool list, once it is known
 let nextDropCause: DropCause | undefined;
 let lastProxyVersion = 'unknown';
 
+const checkUpdates = () =>
+  void runUpdateCheck().catch(error => logger.warn('[Background] Update check failed:', error));
+
 function updateConnectionStatus(status: boolean): void {
   if (status && !isConnected) {
     void telemetry.connected(connectionType);
     connectedAt = Date.now();
     pendingConnectReport = true;
+    // The helper may have just restarted as a new version and replaced the files of this extension.
+    checkUpdates();
   }
   if (!status && isConnected) {
     void telemetry.conn.dropped({
@@ -694,6 +700,7 @@ const telemetryTick = () =>
     telemetry.tick({ connected: isConnected, transport: connectionType, tools: Math.max(0, mcpToolCount) }),
   );
 void telemetryTick();
+checkUpdates();
 void telemetry.setUninstallUrl();
 telemetryStorage.subscribe(() => void telemetry.setUninstallUrl());
 chrome.alarms.get(TELEMETRY_ALARM).then(a => {
@@ -702,6 +709,7 @@ chrome.alarms.get(TELEMETRY_ALARM).then(a => {
 });
 chrome.alarms.onAlarm.addListener(a => {
   if (a.name !== TELEMETRY_ALARM) return;
+  checkUpdates();
   void telemetryTick();
   void telemetry.setUninstallUrl(); // refresh days-since-install and progress flags
 });
@@ -791,12 +799,7 @@ const callKey = (sender: chrome.runtime.MessageSender, id: unknown) =>
 
 // The isolated content script retains the matching grant only for one chat.
 function automationKey(sender: chrome.runtime.MessageSender) {
-  if (
-    sender.tab?.id == null ||
-    sender.frameId !== 0 ||
-    !/^https:\/\/venice\.ai\/chat\/(agent|classic|text)(?:[/?#]|$)/.test(sender.url ?? '')
-  )
-    return;
+  if (sender.tab?.id == null || sender.frameId !== 0 || !isAiSite(sender.url ?? '')) return;
   return 'botsailer:autonomous:' + sender.tab.id;
 }
 chrome.tabs.onRemoved.addListener(id => {

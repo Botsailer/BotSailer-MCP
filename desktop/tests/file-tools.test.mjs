@@ -204,10 +204,12 @@ test('calls wait for each other, can be cancelled and report changes to the exte
   const call = (name, args, options) => client.callTool({ name, arguments: args }, undefined, options);
 
   const slow = call('create_file', { path: 'slow.txt', content: 's' });
-  const edits = Promise.all([
-    call('edit_file', { path: 'src/a.txt', old_text: 'one', new_text: 'two' }),
-    call('edit_file', { path: 'src/a.txt', old_text: 'two', new_text: 'three' }),
-  ]);
+  // Each call is its own HTTP request, so leave a moment for them to arrive in this order.
+  await delay(50);
+  const one = call('edit_file', { path: 'src/a.txt', old_text: 'one', new_text: 'two' });
+  await delay(50);
+  const two = call('edit_file', { path: 'src/a.txt', old_text: 'two', new_text: 'three' });
+  const edits = Promise.all([one, two]);
   await delay(200);
   assert.equal(asked.length, 1);
   answer(true);

@@ -18,6 +18,7 @@ import {
   type FileChange,
 } from '../../../services/work-summary';
 import { autonomousId } from '../../../core/autonomous';
+import { attachImages, imagesIn, withNote } from '../../../services/result-images';
 import { createLogger } from '@extension/shared/lib/logger';
 import { isActTool, isBrowserToolName } from '@extension/storage';
 import {
@@ -317,26 +318,24 @@ export const addRawXmlToggle = (blockDiv: HTMLDivElement, rawContent: string): v
  * @param blockDiv Function block div container
  * @param rawContent Raw XML content containing the function call
  */
-/** Venice sends failures back with the turn's other results. */
-export const reportToolError = (panel: Element, callId: string, message: string): void =>
-  getCurrentAdapter()?.queueToolResult?.(
-    panel,
-    `<function_result call_id="${callId}">\nERROR: ${message}\n</function_result>`,
-  );
+/** Send a failure back as the result. Without Autonomous only Venice does this, together with the other results. */
+export const reportToolError = (panel: Element, callId: string, message: string): void => {
+  const adapter = getCurrentAdapter();
+  const result = `<function_result call_id="${callId}">\nERROR: ${message}\n</function_result>`;
+  if (adapter?.queueToolResult) adapter.queueToolResult(panel, result);
+  else if (autonomousId()) announceResult(result);
+};
+const announceResult = (result: string, images: File[] = []): void =>
+  scheduleWork(() => {
+    document.dispatchEvent(
+      new CustomEvent('mcp:tool-execution-complete', { detail: { result, images, skipAutoInsertCheck: false } }),
+    );
+  });
 
 /** Return a failure to the AI as the tool result, so every call in a message gets an answer. */
 const returnError = (panel: Element, callId: string, message: string): void => {
   if (location.hostname === 'venice.ai') return reportToolError(panel, callId, message);
-  scheduleWork(() => {
-    document.dispatchEvent(
-      new CustomEvent('mcp:tool-execution-complete', {
-        detail: {
-          result: `<function_result call_id="${callId}">\nERROR: ${message}\n</function_result>`,
-          skipAutoInsertCheck: false,
-        },
-      }),
-    );
-  });
+  announceResult(`<function_result call_id="${callId}">\nERROR: ${message}\n</function_result>`);
 };
 
 /**
@@ -1335,13 +1334,19 @@ export const displayResult = (
       className: 'function-result-success',
     });
 
+    const images = imagesIn(result);
     // Raw text: used verbatim for insert/attach/copy and the <function_result> wrapper (contract).
     if (typeof result === 'object' && result !== null) {
       if (result.content && Array.isArray(result.content)) {
         const textParts = result.content
           .filter((item: any) => item.type === 'text' && item.text)
           .map((item: any) => item.text);
-        rawResultText = textParts.length > 0 ? textParts.join('\n') : JSON.stringify(result, null, 2);
+        rawResultText =
+          textParts.length > 0
+            ? textParts.join('\n')
+            : images.length
+              ? 'The picture is attached.'
+              : JSON.stringify(result, null, 2);
       } else {
         rawResultText = JSON.stringify(result, null, 2);
       }
@@ -1395,6 +1400,18 @@ export const displayResult = (
         showAll.remove();
       };
       resultContent.appendChild(showAll);
+    }
+
+    for (const image of images) {
+      const preview = createOptimizedElement('img', {
+        attributes: { alt: 'Picture sent to the AI' },
+        styles: { display: 'block', maxWidth: '100%', marginTop: '8px', borderRadius: '6px' },
+      }) as HTMLImageElement;
+      // The site's own rules can forbid the preview. The picture is attached either way.
+      preview.onerror = () => preview.remove();
+      preview.onload = () => URL.revokeObjectURL(preview.src);
+      preview.src = URL.createObjectURL(image);
+      resultContent.appendChild(preview);
     }
 
     // Add result to panel
@@ -1465,7 +1482,10 @@ export const displayResult = (
         return;
       }
 
-      const wrapperText = `<function_result call_id="${callId}">\n${rawResultText}\n</function_result>`;
+      const wrapperText = withNote(
+        `<function_result call_id="${callId}">\n${rawResultText}\n</function_result>`,
+        await attachImages(adapter, images),
+      );
 
       // Check result length and handle accordingly
       if (rawResultText.length > MAX_INSERT_LENGTH && WEBSITE_NAME_FOR_MAX_INSERT_LENGTH_CHECK.includes(websiteName)) {
@@ -1728,20 +1748,11 @@ export const displayResult = (
 
       // Keep Venice result delivery in the same isolated extension context as the tool.
       if (location.hostname === 'venice.ai') {
-        adapter?.queueToolResult?.(resultsPanel, wrappedResult);
+        adapter?.queueToolResult?.(resultsPanel, wrappedResult, images);
         return;
       }
       // Dispatch event - delays are handled by automation service
-      scheduleWork(() => {
-        document.dispatchEvent(
-          new CustomEvent('mcp:tool-execution-complete', {
-            detail: {
-              result: wrappedResult,
-              skipAutoInsertCheck: false,
-            },
-          }),
-        );
-      });
+      announceResult(wrappedResult, images);
     }
   } else {
     // Optimized error result handling

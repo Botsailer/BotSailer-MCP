@@ -31,6 +31,7 @@ import {
 } from '@src/access';
 import { originPattern } from '@src/lib';
 import { getConnectionStatus, getServerConfig, updateServerConfig, type ConnectionType } from '@src/mcp';
+import { UpdateNotice, VersionRow } from '@src/Update';
 
 const SUGGESTED = ['mail.google.com', 'outlook.live.com', 'paypal.com'];
 const chipClass =
@@ -90,7 +91,6 @@ const OptionsInner = ({ advanced }: { advanced: boolean }) => {
     [flash],
   );
 
-  const version = chrome.runtime.getManifest().version;
   const isFirefox = chrome.runtime.getURL('').startsWith('moz-extension');
 
   /* --- Browser access: all sites, or single sites --- */
@@ -191,6 +191,7 @@ const OptionsInner = ({ advanced }: { advanced: boolean }) => {
 
   return (
     <Page title="Settings" aside={<SavedTag show={saved} />}>
+      <UpdateNotice />
       <div className="flex flex-col gap-3">
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
         <nav className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-neutral-600 dark:text-neutral-300">
@@ -288,7 +289,7 @@ const OptionsInner = ({ advanced }: { advanced: boolean }) => {
                   Off: your AI can act without you. A web page can contain text that tries to steer your AI.
                 </span>
               ) : (
-                'Ask before acting unless you enable Autonomous for a Venice chat.'
+                'Ask before acting unless you turn on Autonomous in a chat.'
               )
             }
             checked={settings.askBeforeActing !== false}
@@ -507,9 +508,9 @@ const OptionsInner = ({ advanced }: { advanced: boolean }) => {
               <SavedTag show={mcpSaved} />
               {mcpErr ? <span className={caution}>{mcpErr}</span> : null}
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">Version {version}</p>
           </div>
         </details>
+        <VersionRow />
       </div>
     </Page>
   );

@@ -16,7 +16,7 @@ const { chromium } = require('playwright'),
     path.join(root, '.agents/skills/tidy/SKILL.md'),
     '---\nname: tidy-fixture\ndescription: Fixture skill\n---\nKeep it tidy.',
   );
-  const helper = spawn(path.resolve('build/BotSailer.exe'), [root], { windowsHide: true });
+  const helper = spawn(path.resolve('build/BotSailer.exe'), ['--console', root], { windowsHide: true });
   let context;
   const answers = ['n', 'y', 'y', 'y', 'y', 'y', 'AUTO', 'n', 'n', 'a', 'n'];
   let prompts = 0;
@@ -49,8 +49,8 @@ const { chromium } = require('playwright'),
     const worker = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker', { timeout: 9000 }));
     const p = await context.newPage();
     await p.goto(new URL('/options/index.html#computer', worker.url()).href);
-    await p.getByText('Connected. 26 actions', { exact: false }).first().waitFor({ timeout: 13000 });
-    console.log('Extension discovered all 26 tools.');
+    await p.getByText('Connected. 30 actions', { exact: false }).first().waitFor({ timeout: 13000 });
+    console.log('Extension discovered all 30 tools.');
     const call = async (toolName, args) =>
       p.evaluate(
         async payload =>

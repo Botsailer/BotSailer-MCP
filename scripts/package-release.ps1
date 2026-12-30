@@ -37,9 +37,7 @@ function Write-BotSailerZip([string] $name, [string[]] $files, [string] $base) {
     [IO.File]::Move($temp, $target, $true)
 }
 
-Invoke-BotSailerBuild 'build:local'
-Copy-Item -LiteralPath 'build/BotSailer.exe' -Destination (Join-Path $out 'BotSailer.exe') -Force
-# Both targets write dist. Package each immediately and leave Chromium installed for the tests.
+# Both targets write dist. Package each immediately. Chromium comes last, because the EXE includes it and the tests use it.
 foreach ($browser in 'firefox', 'chrome') {
     $task = if ($browser -eq 'firefox') { 'build:firefox' } else { 'build' }
     Invoke-BotSailerBuild $task
@@ -50,6 +48,8 @@ foreach ($browser in 'firefox', 'chrome') {
     $extension = @(Get-ChildItem -LiteralPath dist -File -Recurse -Force | Select-Object -ExpandProperty FullName)
     Write-BotSailerZip "$prefix-$browser.zip" $extension (Join-Path $root 'dist')
 }
+Invoke-BotSailerBuild 'build:local'
+Copy-Item -LiteralPath 'build/BotSailer.exe' -Destination (Join-Path $out 'BotSailer.exe') -Force
 $windows = $extension + @(Get-Item 'README.md','LICENSE','build/BotSailer.exe' | Select-Object -ExpandProperty FullName)
 Write-BotSailerZip "$prefix-Windows.zip" $windows $root
 & git archive --format=zip "--output=$out/$prefix-source.zip" HEAD

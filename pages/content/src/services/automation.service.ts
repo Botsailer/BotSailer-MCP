@@ -17,6 +17,11 @@
 import { useUserPreferences } from '../hooks/useStores';
 import { useCurrentAdapter } from '../hooks/useAdapter';
 import { eventBus } from '../events/event-bus';
+import { autonomousId, noteMessageSent } from '../core/autonomous';
+import { pause } from '../core/pause';
+import type { AdapterPlugin } from '../plugins/plugin-types';
+import { inputChips } from './input-chips';
+import { attachImages, withNote } from './result-images';
 import { createLogger } from '@extension/shared/lib/logger';
 
 // Store references for accessing state outside React components
@@ -68,6 +73,8 @@ async function initializeStoreAccess() {
 // Type definitions for automation events
 export interface ToolExecutionCompleteDetail {
   result?: string;
+  /** Pictures that belong to the result. */
+  images?: File[];
   isFileAttachment?: boolean;
   file?: File;
   fileName?: string;
@@ -258,11 +265,12 @@ export class AutomationService {
 
       const preferences = await storeRefs.getUserPreferences();
 
+      const autonomous = !!autonomousId() && preferences.mcpEnabled !== false;
       // Extract automation settings from preferences
       return {
-        autoInsert: preferences.autoInsert || false,
-        autoSubmit: preferences.autoSubmit || false,
-        autoExecute: preferences.autoExecute || false,
+        autoInsert: autonomous || preferences.autoInsert || false,
+        autoSubmit: autonomous || preferences.autoSubmit || false,
+        autoExecute: autonomous || preferences.autoExecute || false,
         autoInsertDelay: preferences.autoInsertDelay || 0,
         autoSubmitDelay: preferences.autoSubmitDelay || 0,
         autoExecuteDelay: preferences.autoExecuteDelay || 0,
@@ -385,7 +393,8 @@ export class AutomationService {
         logger.debug('[AutomationService] Auto inserting text result');
 
         try {
-          const success = await insertText(detail.result, { source: 'tool-result' });
+          const note = await attachImages(activePlugin, detail.images ?? []);
+          const success = await insertText(withNote(detail.result, note), { source: 'tool-result' });
 
           if (success) {
             logger.debug('[AutomationService] Text inserted successfully via auto insert');
@@ -519,7 +528,7 @@ export class AutomationService {
       await new Promise(resolve => setTimeout(resolve, 800));
 
       try {
-        const success = await submitForm();
+        const success = autonomousId() ? await this.submitUntilSent(activePlugin, submitForm) : await submitForm();
 
         if (success) {
           logger.debug('[AutomationService] Form submitted successfully via auto submit');
@@ -541,6 +550,31 @@ export class AutomationService {
       logger.error('[AutomationService] Error during auto submit:', error);
       return false;
     }
+  }
+
+  /**
+   * Nobody is there to press Send in Autonomous. The button can stay disabled while the AI finishes its reply
+   * or a picture uploads, so look whether the results left the message box and try again if not.
+   */
+  private async submitUntilSent(plugin: AdapterPlugin, submitForm: () => Promise<boolean>): Promise<boolean> {
+    const holdsResults = () => {
+      const input = plugin.getChipAnchors?.()?.input;
+      const text = input instanceof HTMLTextAreaElement ? input.value : (input?.textContent ?? '');
+      return inputChips.hasPending() || text.includes('<function_result');
+    };
+    const id = autonomousId();
+    for (let attempt = 0; attempt < 12 && id && autonomousId() === id; attempt++) {
+      // After the first try the results are plain text in the box. If they are gone, they were sent.
+      if (attempt > 0 && !holdsResults()) return true;
+      noteMessageSent();
+      await submitForm();
+      const clicked = Date.now();
+      while (Date.now() - clicked < 1500 + attempt * 500) {
+        await pause(250);
+        if (!holdsResults()) return true;
+      }
+    }
+    return false;
   }
 
   /**

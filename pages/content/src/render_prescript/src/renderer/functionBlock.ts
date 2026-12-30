@@ -1,4 +1,6 @@
-import { autonomousId } from '../../../core/autonomous';
+import { autonomousId, isNewChatAddress } from '../../../core/autonomous';
+import { isFreshCall } from '../../../core/fresh-calls';
+import { isNewChatPath } from '../../../core/auto-instructions';
 import { pollPause } from '../../../core/pause';
 import { scopeSignature, isCurrentTurn, sameChat } from '../../../core/venice-turn';
 import { useUIStore } from '../../../stores/ui.store';
@@ -45,6 +47,17 @@ const USER_MESSAGE_SELECTOR = [
 ].join(', ');
 const isInUserMessage = (el: Element): boolean => !!el.closest(USER_MESSAGE_SELECTOR);
 
+/** The grant for a call that is new since the user turned on Autonomous. */
+const automationFor = (block: Element): string | undefined => {
+  const id = autonomousId();
+  return id && isFreshCall(block, USER_MESSAGE_SELECTOR) ? id : undefined;
+};
+
+// All new chats of a site share one address, so a stored call from there can belong to an earlier chat.
+// Autonomous only runs calls that just appeared and remembers those itself.
+const ranBefore = (name: string, callId: string, signature: string) =>
+  autonomousId() && isNewChatAddress() ? null : getPreviousExecution(name, callId, signature);
+
 const mayAutoRun = (name: string, block: Element): boolean => {
   const { preferences, mcpEnabled } = useUIStore.getState();
   if (!mcpEnabled || !isCurrentTurn(block)) return false;
@@ -52,7 +65,7 @@ const mayAutoRun = (name: string, block: Element): boolean => {
     return false;
   return shouldAutoRun({
     name,
-    autonomous: !!autonomousId(),
+    autonomous: !!automationFor(block),
     autoExecute: preferences.autoExecute,
     autoDiscovery: preferences.autoDiscovery,
     ...cardSettings,
@@ -62,7 +75,7 @@ const mayAutoRun = (name: string, block: Element): boolean => {
 
 // Autonomous has nobody to press Run, so a call that cannot run must still get an answer.
 const answerUnavailable = (name: string, callId: string, block: Element, card: HTMLElement): void => {
-  if (!autonomousId() || !isCurrentTurn(block) || isInUserMessage(block)) return;
+  if (!isCurrentTurn(block) || isInUserMessage(block) || !automationFor(block)) return;
   if (!useUIStore.getState().mcpEnabled || useToolStore.getState().isToolEnabled(name)) return;
   const panel = card.querySelector('.function-results-panel[data-call-id]');
   if (!panel) return;
@@ -634,6 +647,10 @@ export const executionTracker: ExecutionTracker = {
     if (location.hostname === 'venice.ai' && location.pathname !== trackedPath) {
       if (!sameChat(trackedPath)) this.executedFunctions.clear();
       trackedPath = location.pathname;
+    } else if (location.pathname !== trackedPath) {
+      // Keep them when a new chat gets its address, or its first calls would run twice.
+      if (!isNewChatPath(trackedPath)) this.executedFunctions.clear();
+      trackedPath = location.pathname;
     }
     logger.debug(
       `isFunctionExecuted called with: callId='${callId}', signature='${contentSignature}', funcName='${functionName || 'undefined'}'`,
@@ -659,7 +676,7 @@ export const executionTracker: ExecutionTracker = {
     if (typeof effectiveFunctionName === 'string') {
       const key = `${effectiveFunctionName}:${callId}:${contentSignature}`;
       const inMemory = this.executedFunctions.has(key);
-      const inStorage = getPreviousExecution(effectiveFunctionName, callId, contentSignature) !== null;
+      const inStorage = ranBefore(effectiveFunctionName, callId, contentSignature) !== null;
       logger.debug(`isFunctionExecuted (Standard Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`);
       return inMemory || inStorage;
     } else {
@@ -1165,7 +1182,7 @@ const AutoExecutionUtils = {
             return;
           }
 
-          const finalCheckExecuted = getPreviousExecution(
+          const finalCheckExecuted = ranBefore(
             functionDetails.functionName,
             functionDetails.callId,
             functionDetails.contentSignature,
@@ -1196,7 +1213,7 @@ const AutoExecutionUtils = {
                     return;
                   executionTracker.cleanupBlock(blockId);
                   telemetry('auto_execute');
-                  executeAutomatically(executeButton, autonomousId());
+                  executeAutomatically(executeButton, automationFor(source));
                   // A card that is waiting for a real click did not start: don't hold up the queue.
                   if (!blockToSettle.matches('.exec-running, .exec-success, .exec-error')) return;
                   await waitForSettled(blockToSettle);
@@ -1237,7 +1254,7 @@ const AutoExecutionUtils = {
       const callId = block.querySelector('.call-id')?.textContent?.trim();
 
       if (name === functionDetails.functionName && callId === functionDetails.callId) {
-        const alreadyExecuted = getPreviousExecution(
+        const alreadyExecuted = ranBefore(
           functionDetails.functionName,
           functionDetails.callId,
           functionDetails.contentSignature,

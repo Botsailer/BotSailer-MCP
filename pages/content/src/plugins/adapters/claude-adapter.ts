@@ -16,7 +16,12 @@ export class ClaudeAdapter extends BaseAdapterPlugin {
   readonly name = 'ClaudeAdapter';
   readonly version = '1.0.0';
   readonly hostnames = ['claude.ai'];
-  readonly capabilities: AdapterCapability[] = ['text-insertion', 'form-submission', 'dom-manipulation'];
+  readonly capabilities: AdapterCapability[] = [
+    'text-insertion',
+    'form-submission',
+    'file-attachment',
+    'dom-manipulation',
+  ];
 
   // CSS selectors for Claude's UI elements
   private readonly selectors = {
@@ -26,7 +31,6 @@ export class ClaudeAdapter extends BaseAdapterPlugin {
     // Single toggle button: "Send message" (has content) / "Use voice mode" (empty). No <form>.
     SUBMIT_BUTTON:
       'button[aria-label="Send message"], fieldset button[type="submit"], button[aria-label="Send Message"]',
-    // Not implemented for MVP but kept for insertion-point discovery
     FILE_UPLOAD_BUTTON: 'button[aria-label="Add files, connectors, and more"], input[data-testid="file-upload"]',
     FILE_INPUT: 'input[data-testid="file-upload"], input[type="file"]',
     MAIN_PANEL: 'main, .flex.flex-col',
@@ -350,6 +354,16 @@ export class ClaudeAdapter extends BaseAdapterPlugin {
    * Attempts a button click, falling back to Enter-key submission (the primary expected
    * success path given Claude's `enterkeyhint="enter"` composer).
    */
+  async attachFile(file: File, options?: { inputElement?: HTMLInputElement }): Promise<boolean> {
+    const field = options?.inputElement ?? document.querySelector<HTMLInputElement>(this.selectors.FILE_INPUT);
+    if (!field || field.disabled) return false;
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    field.files = transfer.files;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  }
+
   async submitForm(options?: { formElement?: HTMLFormElement }): Promise<boolean> {
     await inputChips.flushBeforeSubmit(this);
 

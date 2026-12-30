@@ -42,7 +42,9 @@ jobs:
       - run: pnpm exec playwright install chromium
       - run: pnpm test:search
       - run: pnpm test:venice
+      - run: pnpm test:sites
       - run: pnpm test:desktop
+      - run: pnpm test:windows
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
@@ -96,4 +98,4 @@ jobs:
           fi
           gh release create "$TAG" BotSailer.exe BotSailer-*.zip SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "BotSailer $TAG" \
-            --notes "Windows users can extract the Windows ZIP, load the dist folder in Chrome or Edge, and run build/BotSailer.exe. The unsigned Windows harness, Chromium and Firefox extensions, complete source and SHA-256 checksums are available separately below."
+            --notes "On Windows, download and open BotSailer.exe. It includes the browser extension, shows how to add it to Brave, Chrome or Edge, and updates itself from this page. The EXE is not signed. The Chromium and Firefox extensions, complete source and SHA-256 checksums are available separately below."
