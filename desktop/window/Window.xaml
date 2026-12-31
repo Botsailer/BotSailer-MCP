@@ -150,7 +150,7 @@
         <ToggleButton x:Name="Screen" Style="{StaticResource Switch}" Content="See the screen"
                       Tag="Screenshots and the text in open windows"/>
         <ToggleButton x:Name="Control" Style="{StaticResource Switch}" Content="Use the mouse and keyboard"
-                      Tag="Click and type in any app, including your browser"/>
+                      Tag="Click and type in any app. Includes seeing the screen"/>
       </StackPanel>
     </Border>
 

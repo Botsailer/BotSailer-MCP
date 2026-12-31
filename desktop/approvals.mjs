@@ -44,10 +44,11 @@ const warnings = {
   run_terminal: 'Runs with your Windows account permissions and can change anything on this PC, not only the project.',
   http_request: 'Sent from this PC. It can reach local services and carry the shown headers.',
   delete_file: 'The original is removed after a recovery copy is saved.',
-  take_screenshot: 'The AI chat receives everything visible in the picture.',
+  take_screenshot: 'The AI chat receives the picture, the text in the window and the titles of your open windows.',
   list_windows: 'The AI chat receives the titles of your open windows.',
   read_window: 'The AI chat receives the text in that window.',
-  control_computer: 'Clicks and typing happen in your real apps. There is no undo.',
+  control_computer:
+    'Clicks and typing happen in your real apps. There is no undo. The AI chat then receives a picture and the text of the window.',
 };
 
 export const describeTool = name => titles[name] ?? name;
@@ -62,6 +63,13 @@ export const formatValue = value =>
     /[\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
     ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
   );
+
+/** Using the PC returns pictures of it, so control always includes the screen and never outlasts it. */
+function flip(switches, name, on) {
+  switches[name] = on;
+  if (name === 'control' && on) switches.screen = true;
+  if (name === 'screen' && !on) switches.control = false;
+}
 
 const allOff = () => ({ autonomous: false, everything: false, screen: false, control: false });
 
@@ -91,7 +99,7 @@ export function createApprovals({ extension, onChange, onRequest, onDecision, ti
   function describeAlways(request) {
     if (extension && extension !== request.origin) return 'Trust this extension';
     if (!chatIsCovered(request)) return request.automation ? 'Always, Autonomous chats' : 'Always, all chats';
-    return screenSwitch[request.name] === 'control' ? 'Always, mouse and keyboard' : 'Always, screen';
+    return screenSwitch[request.name] === 'control' ? 'Always, screen and mouse' : 'Always, screen';
   }
 
   function settle(allowed, how) {
@@ -119,7 +127,7 @@ export function createApprovals({ extension, onChange, onRequest, onDecision, ti
     },
     setSwitch(name, on) {
       if (!Object.hasOwn(switches, name) || switches[name] === !!on) return;
-      switches[name] = !!on;
+      flip(switches, name, !!on);
       changed();
     },
     /** Every switch off and the waiting call declined. */
@@ -138,7 +146,7 @@ export function createApprovals({ extension, onChange, onRequest, onDecision, ti
         if (extension && extension !== request.origin) switches = allOff();
         else {
           if (!chatIsCovered(request)) switches[request.automation ? 'autonomous' : 'everything'] = true;
-          if (own) switches[own] = true;
+          if (own) flip(switches, own, true);
         }
         extension = request.origin;
         onChange?.();

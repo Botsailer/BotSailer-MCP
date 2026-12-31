@@ -9,7 +9,15 @@ const position = z.number().min(-20000).max(20000);
 const element = z
   .string()
   .regex(/^e\d+$/)
-  .describe('Element from read_window, such as "e12".');
+  .describe('Element from the list of controls, such as "e12".');
+
+const target = z
+  .string()
+  .min(1)
+  .max(200)
+  .describe(
+    'Visible name of a button, field, link or menu entry in the front window, such as "Save". Waits up to 5 seconds for it to appear, so later steps can use controls that earlier steps open.',
+  );
 
 export const screenTools = {
   list_windows: ['List the open windows on the PC with title, program, size and id.', {}],
@@ -26,7 +34,7 @@ export const screenTools = {
     },
   ],
   take_screenshot: [
-    'Take a screenshot of the screen or one window and attach it to the chat. If you cannot see images, use read_window.',
+    'See everything at once: a picture of the screen or one window, the buttons, fields and text in it with their positions in the picture, open menus, the other open windows, and what changed since your last look. If you cannot see images, the list tells you the same.',
     {
       window: windowName.optional(),
       monitor: z.number().int().min(1).max(16).optional().describe('Defaults to the main monitor.'),
@@ -34,10 +42,11 @@ export const screenTools = {
         .strictObject({ x: position, y: position, width: z.number().min(8), height: z.number().min(8) })
         .optional()
         .describe('Show this part of the latest screenshot at full detail. In pixels of that image.'),
+      controls: z.boolean().optional().describe('Set to false for the picture without the list of controls.'),
     },
   ],
   control_computer: [
-    'Click, type, press keys, scroll and drag on the PC. x and y are pixels in the latest screenshot. Returns a new screenshot.',
+    'Click, type, press keys, scroll and drag on the PC. Send all steps you can foresee in one call: name controls with target, and use wait_for where an app needs time. x and y are pixels in the latest screenshot. Returns what each step led to, a new screenshot, all controls with their positions, and what changed, so you need no extra call to look.',
     {
       actions: z
         .array(
@@ -53,27 +62,45 @@ export const screenTools = {
               'press',
               'focus',
               'wait',
+              'wait_for',
             ]),
             x: position.optional(),
             y: position.optional(),
             element: element.optional(),
+            target: target.optional(),
             to_x: position.optional().describe('End of a drag.'),
             to_y: position.optional(),
             amount: z.number().int().min(-50).max(50).optional().describe('Scroll steps. Positive scrolls down.'),
-            text: z.string().max(5000).optional().describe('Text to type where the cursor is.'),
+            text: z
+              .string()
+              .max(5000)
+              .optional()
+              .describe('Text to type where the cursor is, or text that wait_for waits for.'),
             keys: z
               .string()
               .max(200)
               .optional()
               .describe('Keys to press, such as "ctrl+s" or "down down enter". Separate presses with spaces.'),
-            window: windowName.optional().describe('Window to bring to the front with focus.'),
-            seconds: z.number().min(0.1).max(10).optional().describe('How long to wait.'),
+            window: windowName
+              .optional()
+              .describe('Window for focus and wait_for, or the one that holds target. Defaults to the front window.'),
+            gone: z.boolean().optional().describe('Let wait_for wait until the text or window is gone.'),
+            seconds: z
+              .number()
+              .min(0.1)
+              .max(15)
+              .optional()
+              .describe('How long to wait. For wait_for the longest time, 10 by default.'),
           }),
         )
         .min(1)
-        .max(20)
+        .max(40)
         .describe('Steps in order. Stops at the first one that fails.'),
-      screenshot: z.boolean().optional().describe('Set to false to skip the new screenshot.'),
+      screenshot: z
+        .boolean()
+        .optional()
+        .describe('Set to false to skip the picture, for example if you cannot see images.'),
+      controls: z.boolean().optional().describe('Set to false to skip the list of controls.'),
     },
   ],
 };
@@ -90,8 +117,9 @@ const needs = {
 function checkActions(actions) {
   actions.forEach((step, i) => {
     const missing = (needs[step.action] ?? []).filter(name => step[name] === undefined);
-    if (/click|move|drag/.test(step.action) && !step.element && (step.x === undefined || step.y === undefined))
-      missing.unshift('x and y, or element');
+    const placed = step.target || step.element || (step.x !== undefined && step.y !== undefined);
+    if (/click|move|drag/.test(step.action) && !placed) missing.unshift('target, element, or x and y');
+    if (step.action === 'wait_for' && !step.text && !step.window) missing.push('text or window');
     if (missing.length) throw Error(`Nothing was done. Step ${i + 1} (${step.action}) needs ${missing.join(' and ')}.`);
   });
 }

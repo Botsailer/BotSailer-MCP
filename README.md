@@ -54,7 +54,7 @@ To approve ahead of time, turn on a switch in the window before you send your pr
 | **Autonomous chats** | Files, commands and web requests from chats where you turned on [Autonomous](#autonomous) |
 | **All chats** | The same, from every chat in that browser |
 | **See the screen** | Also screenshots and the text in open windows, for the chats above |
-| **Use the mouse and keyboard** | Also clicking and typing in any app, for the chats above |
+| **Use the mouse and keyboard** | Also clicking and typing in any app, for the chats above. Turns on **See the screen** too, because each action can return a picture |
 
 The switches are off each time BotSailer opens, and when you choose another project. They belong to one browser extension. A different one has to ask first. **Turn all off** or **Ctrl+Alt+Backspace** turns them off, declines a waiting request and stops the mouse and keyboard at once.
 
@@ -126,8 +126,8 @@ If a call arrives broken or cut off, nothing runs and the AI gets the reason, so
 | Review | `git_changes` returns status, diff, staged changes, recent history or one commit at a Git root, and compares the files with any commit. `notebook` lists Jupyter cells, reads text output or replaces a cell source and clears its outputs. |
 | Run tasks | `run_command` starts a supported npm or Bun task. `run_terminal` runs any command. `command_status` and `cancel_command` take the returned `job_id`. A program that a command leaves in the background does not block the next command, and `cancel_command` stops it too. |
 | Send requests | `http_request` sends any method, headers and body to a web or local address and returns the status, headers and body. |
-| See the screen | `take_screenshot` attaches a picture of a monitor, one window or an enlarged part to the chat. `read_window` returns the text and controls of a window. `list_windows` lists open windows. |
-| Control the PC | `control_computer` clicks, drags, scrolls, types and presses keys. |
+| See the screen | `take_screenshot` attaches a picture of a monitor, one window or an enlarged part to the chat, together with the controls and text of the window, their positions, open menus and the titles of your other windows. `read_window` returns the text and controls of a window. `list_windows` lists open windows. |
+| Control the PC | `control_computer` clicks, drags, scrolls, types and presses keys, up to 40 steps in one call. It finds controls by their visible name and can wait for text or a window. |
 | Use skills | `list_skills` finds AI skills installed on this PC. `use_skill` loads the instructions or a supporting file of one skill. |
 | Plan | `task_list` reads or replaces the session checklist. |
 
@@ -147,13 +147,15 @@ Text editing supports files up to 10 MB and keeps their encoding (UTF-8, UTF-16 
 
 ### Screen, mouse and keyboard
 
-The AI can look at an app with `take_screenshot` or `read_window` and act in it with `control_computer`, either on a control that `read_window` listed or at a position in the latest screenshot. Every call returns what happened, so it can check its work.
+The AI can look at an app with `take_screenshot` or `read_window` and act in it with `control_computer`, on a control by its visible name, on one that `read_window` listed, or at a position in the latest screenshot. Every call returns what happened, so it can check its work.
 
 - A chat only sees pictures if its AI model and the site accept them. Otherwise the AI is told to use `read_window`, which returns text.
-- The chat receives everything visible in the picture, including other windows and notifications. Close what you do not want to share.
+- Every reply holds all of it at once: the picture, the list of controls with positions, what each step led to and what changed since the last look. The AI needs no extra messages to look around.
+- The chat receives everything visible in the picture, including other windows and notifications, and the titles of your open windows. Close what you do not want to share.
 - Clicks and typing happen in your real apps with your account. There is no undo.
 - These tools skip the BotSailer window, so the AI cannot approve its own requests with them. A terminal command you allow has no such limit. Windows also blocks it in apps that run as administrator and in permission prompts.
-- Move or press nothing while it works, or stop it with **Ctrl+Alt+Backspace**.
+- One call can hold a whole sequence, such as opening a menu, waiting for a dialog and filling it in. BotSailer waits on your PC until the app is ready, so the AI does not need a message for each step.
+- Move the mouse to take over. BotSailer stops at once and tells the AI to ask before it goes on. **Ctrl+Alt+Backspace** also turns the switches off. Do not type while it works.
 
 ### GitHub Actions
 
@@ -196,7 +198,7 @@ Requests follow up to 10 redirects unless `follow_redirects` is false. `Authoriz
 
 ## Build from source
 
-Use Node 26, pnpm 9.15.1, Git Bash on PATH, and Windows for the EXE. The desktop tests also use npm, Git and Bun. Run from the repository root.
+Use Node 26, pnpm 9.15.1, Git Bash on PATH, and Windows for the EXE. Run from the repository root.
 
 ```powershell
 npm install --global pnpm@9.15.1
@@ -204,22 +206,15 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm type-check
 pnpm build:local
-pnpm test:local
-pnpm exec playwright install chromium
-pnpm test:search
-pnpm test:venice
-pnpm test:sites
-pnpm test:desktop
-pnpm test:windows
 ```
 
-`pnpm build:local` puts the extension from `dist` into the EXE, so run `pnpm build` first. `pnpm test:desktop` uses a disposable project, Chromium and the built EXE on port 3006. Close any running helper first. `pnpm test:windows` opens the real window and a small sample app and moves the mouse for a few seconds. The chat tests use simulated conversations and do not send messages to real accounts.
+`pnpm build:local` puts the extension from `dist` into the EXE, so run `pnpm build` first.
 
 For scripts, `BotSailer.exe --console <project-folder>` works without a window. It prints each request and reads **Y**, **A** (all chats), **AUTO** (Autonomous chats) or **MANUAL** from standard input. `pnpm build:firefox` replaces `dist` with a Firefox build for temporary loading. Run `pnpm build` again to restore Chromium.
 
 ## Releases
 
-The [GitHub Actions workflow](https://github.com/Botsailer/BotSailer-MCP/actions/workflows/release.yml) builds both browser targets and the Windows harness and runs integration tests. Pull requests only run checks. A successful push to `main` publishes a [release](https://github.com/Botsailer/BotSailer-MCP/releases) when the package version is new. Existing releases keep their original files.
+The [GitHub Actions workflow](https://github.com/Botsailer/BotSailer-MCP/actions/workflows/release.yml) checks the types and builds both browser targets and the Windows harness. Pull requests do not publish anything. A successful push to `main` publishes a [release](https://github.com/Botsailer/BotSailer-MCP/releases) when the package version is new. Existing releases keep their original files.
 
 | Download | Contents |
 | --- | --- |
@@ -262,7 +257,6 @@ For a local package, run `pwsh -File scripts/package-release.ps1` from a clean c
 | Skills | [Skills](desktop/tools/skills.mjs) finds installed skills and loads their instructions. |
 | Commands | The [command runner](desktop/tools/command-runner.mjs) launches, monitors and stops project tasks and terminal commands. |
 | HTTP requests | [HTTP requests](desktop/tools/http-request.mjs) sends requests, follows redirects and decodes responses. |
-| Verification | [Desktop tests](desktop/tests/local-mcp-server.test.mjs), [Windows integration](scripts/windows-integration.test.cjs), [Venice chat](scripts/venice-chat.test.cjs), [other sites](scripts/autonomous-sites.test.cjs) and [web search](scripts/web-search.test.cjs) cover the main workflows. |
 
 Keep public tool names and argument schemas stable when renaming internal modules. The [Windows workflow](.github/workflows/release.yml) runs the builds and integration tests. Git ignores local `.env` settings, installed dependencies and generated release folders.
 

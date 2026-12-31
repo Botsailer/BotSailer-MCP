@@ -105,6 +105,24 @@ namespace BotSailer {
       return found;
     }
 
+    /// <summary>Menus, lists and dialogs that belong to this window, front to back, and then the window itself.</summary>
+    public static List<IntPtr> WithPopups(IntPtr main) {
+      var found = new List<IntPtr>();
+      int pid = ProcessOf(main);
+      EnumWindows((hwnd, param) => {
+        int cloaked;
+        if (hwnd == main || !IsWindowVisible(hwnd) || ProcessOf(hwnd) != pid) return true;
+        if (DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+        // Explorer also owns the taskbar and the desktop. Other windows with a title are separate documents.
+        var kind = ClassOf(hwnd);
+        if (kind == "Progman" || kind == "WorkerW" || kind.StartsWith("Shell_")) return true;
+        if (TitleOf(hwnd).Length == 0 || GetAncestor(hwnd, 3) == main) found.Add(hwnd);
+        return true;
+      }, IntPtr.Zero);
+      found.Add(main);
+      return found;
+    }
+
     public static IntPtr RootAt(int x, int y) {
       var hwnd = WindowFromPoint(new Point { X = x, Y = y });
       return hwnd == IntPtr.Zero ? hwnd : GetAncestor(hwnd, 2);

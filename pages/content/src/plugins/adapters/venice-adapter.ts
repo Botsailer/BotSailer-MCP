@@ -232,7 +232,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       return Date.now() - d.gone > 30000;
     }
     d.gone = 0;
-    if (Date.now() - d.changed < 650 + preferences.autoInsertDelay * 1000) return false;
+    if (Date.now() - d.changed < 300 + preferences.autoInsertDelay * 1000) return false;
     const input = this.findPromptTextarea();
     if (!input?.form) return 'Waiting for the message box…';
 
@@ -243,7 +243,10 @@ export class VeniceAdapter extends BaseAdapterPlugin {
 
     if (!d.queued) {
       // An empty Venice prompt can show Voice instead of Send.
-      const length = turn.textContent?.length ?? 0;
+      // Only what the AI writes counts. A result that arrives in BotSailer's own card must not start the wait again.
+      let length = turn.textContent?.length ?? 0;
+      for (const card of turn.querySelectorAll('.function-block'))
+        if (!card.parentElement?.closest('.function-block')) length -= card.textContent?.length ?? 0;
       if (length !== d.grew.length || generating(input.form)) d.grew = { length, at: Date.now() };
       if (generating(input.form)) {
         d.idle = 0;
