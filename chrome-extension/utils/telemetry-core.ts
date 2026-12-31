@@ -1,5 +1,5 @@
 /**
- * Pure telemetry decisions (no chrome.* / network), unit-tested in telemetry-core.test.ts.
+ * Pure telemetry decisions (no chrome.* / network).
  * Every recurring event is capped per install per UTC day, using state persisted in storage.
  */
 

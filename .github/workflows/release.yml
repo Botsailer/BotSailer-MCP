@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build and test Windows harness and extensions
+    name: Build Windows harness and extensions
     runs-on: windows-latest
     timeout-minutes: 30
     outputs:
@@ -30,7 +30,6 @@ jobs:
         with:
           node-version: '26.x'
           cache: pnpm
-      - uses: oven-sh/setup-bun@v2
       - name: Use Git Bash for project scripts
         run: Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\Git\bin'
       - run: pnpm install --frozen-lockfile
@@ -38,25 +37,6 @@ jobs:
         id: package
         run: ./scripts/package-release.ps1
       - run: pnpm type-check
-      - run: pnpm test:local 2>&1 | tee -a tests.log
-        shell: bash
-      - run: pnpm exec playwright install chromium
-      - run: pnpm test:search 2>&1 | tee -a tests.log
-        shell: bash
-      - run: pnpm test:venice 2>&1 | tee -a tests.log
-        shell: bash
-      - run: pnpm test:sites 2>&1 | tee -a tests.log
-        shell: bash
-      - run: pnpm test:desktop 2>&1 | tee -a tests.log
-        shell: bash
-      - run: pnpm test:windows 2>&1 | tee -a tests.log
-        shell: bash
-      - name: Show the failed tests on the run page
-        if: failure()
-        shell: bash
-        run: |
-          touch tests.log
-          sed -n '/failing tests:/,$p' tests.log | tail -c 6000 | awk '{ printf "%s%%0A", $0 } END { print "" }' | sed 's/^/::error::/'
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:

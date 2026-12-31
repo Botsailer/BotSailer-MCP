@@ -1,4 +1,4 @@
-// Pure helpers (no chrome APIs), checked by lib.test.ts.
+// Pure helpers (no chrome APIs).
 import type { ConnectionType } from './mcp';
 
 export const isWindowsHelper = (platform: string, type: ConnectionType, uri: string) =>

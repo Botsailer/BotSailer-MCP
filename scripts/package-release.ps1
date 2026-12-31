@@ -37,7 +37,7 @@ function Write-BotSailerZip([string] $name, [string[]] $files, [string] $base) {
     [IO.File]::Move($temp, $target, $true)
 }
 
-# Both targets write dist. Package each immediately. Chromium comes last, because the EXE includes it and the tests use it.
+# Both targets write dist. Package each immediately. Chromium comes last, because the EXE includes it.
 foreach ($browser in 'firefox', 'chrome') {
     $task = if ($browser -eq 'firefox') { 'build:firefox' } else { 'build' }
     Invoke-BotSailerBuild $task
