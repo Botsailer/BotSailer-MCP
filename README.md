@@ -1,6 +1,6 @@
 # BotSailer
 
-**1.1.0** · **botsailer** · 30 December 2026 · [MIT](LICENSE)
+**1.2.0** · **botsailer** · 31 December 2026 · [MIT](LICENSE)
 
 BotSailer lets an AI chat search the web, work on a project, run commands and, if you allow it, see and control your screen. It works with [Venice Agent](https://venice.ai/chat/agent), [Venice Classic](https://venice.ai/chat/classic), [DeepSeek](https://chat.deepseek.com/) and [other supported chats](chrome-extension/manifest.ts).
 
