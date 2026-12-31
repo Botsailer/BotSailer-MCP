@@ -86,6 +86,34 @@ export const pointToRequestAbove = (instructions: string, host: string): string 
       : 'My request is at the top of this message, above these notes. Please answer it now, using the tools where they help.',
   );
 
+/**
+ * Without this, models fall back on "I have no shell here, run this script and paste the output".
+ * Names only abilities whose tools are listed, so it never promises more than the chat has.
+ */
+export const abilitiesNote = (tools: Array<{ name: string }>): string => {
+  const has = (name: string) => tools.some(tool => tool.name === name);
+  const abilities = [
+    has('run_terminal') &&
+      "run any command or installed program on the user's PC (run_terminal), such as git, node or adb",
+    has('run_python') && 'run Python there (run_python)',
+    has('read_file') && has('edit_file') && "read, create and edit files in the user's project",
+    has('control_computer') && 'see and use their desktop apps',
+    has('http_request') && 'send web requests from their PC',
+    tools.some(tool => isBrowserToolName(tool.name)) && 'use their browser',
+  ].filter(Boolean);
+  const can = abilities.length ? `\n- With the tools below you can: ${abilities.join('; ')}.` : '';
+  return `WHAT YOU CAN DO IN THIS CHAT${can}
+- These tools are real and connected. Do the work yourself by writing the tool call. Do not say that you have no
+  shell, file or PC access when a listed tool provides it, and do not hand the user a script or command to run and
+  paste back.
+- When something fails, find the cause with the tools: run the check, read the result, fix it and try again.
+- If you need something that is not listed, call tool_lookup with query "*" first, because tools can connect later.
+  If it is still missing, tell the user exactly what is missing.
+- If a call is declined or the PC is disconnected, say so. Never claim you ran something without its <function_result>.
+
+`;
+};
+
 /** Models often believe they have no network or shell. Say what these tools are, but only when they are enabled. */
 export const localPcNote = (tools: Array<{ name: string }>): string => {
   const has = (name: string) => tools.some(tool => tool.name === name);
@@ -187,7 +215,7 @@ export const generateInstructionsCompact = (
 
   // Everything from HOW TO CALL through RULES is identical across variants so the
   // format never forks; only the framing around it differs per host.
-  const mechanics = `HOW TO CALL A TOOL
+  const mechanics = `${abilitiesNote(tools)}HOW TO CALL A TOOL
 - Write the call as a fenced \`\`\`jsonl code block, on its own new line, as plain
   text in your reply. Do not describe it as code you "cannot run": writing the
   block IS the action.
@@ -225,10 +253,11 @@ ${localPcNote(tools)}${ASKING_NOTE}${readExample}Example — search when you don
 RULES
 1. Only call tools listed in the initial or refreshed index (plus get_tool_schema / tool_lookup).
 2. Include every required parameter; use a value the user gave verbatim.
-3. If required info is missing, ask the user instead of calling.
+3. If required info is missing, find it with a tool. Ask the user only for what no tool can tell you.
 4. If a call returns an error with an "Expected input_schema", fix your
    arguments and retry.
-5. Talk to the user about what you're doing, not about tool names.`;
+5. Talk to the user about what you're doing, not about tool names.
+6. Before you write "I can't" or "run this and send me the output", check the index and make the call yourself.`;
 
   if (isClaudeHost()) {
     // User-voice framing for claude.ai: explicit provenance and consent, no
@@ -244,8 +273,8 @@ your reply. The extension follows my approval settings, reads the block from
 your message, executes the tool on my
 machine, and pastes the output back into this chat inside a <function_result>
 block. Those relayed results will arrive as if I sent them; that is the
-extension pasting into my input, not me typing. You never execute anything
-yourself and you never fabricate results.
+extension pasting into my input, not me typing. So in this chat you do have
+access to my machine, through these blocks. Never fabricate a result.
 
 ${mechanics}
 ${custom}${site}
@@ -262,8 +291,8 @@ explicitly enabled for you. Using them is expected and safe — you are not
 bypassing anything. To use a tool you simply WRITE a small jsonl block as plain
 text in your normal reply; the extension reads that text from your message,
 runs the tool on the user's machine, and pastes the result back to you inside a
-<function_result> block. You never execute anything yourself and you never
-fabricate results.
+<function_result> block. So in this chat you do have access to the user's
+machine, through these blocks. Never fabricate a result.
 
 ${mechanics}
 ${custom}${site}

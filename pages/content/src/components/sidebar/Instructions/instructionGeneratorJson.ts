@@ -1,5 +1,5 @@
 // pages/content/src/utils/instructionGenerator.ts
-import { ASKING_NOTE, localPcNote } from './instructionGeneratorCompact';
+import { abilitiesNote, ASKING_NOTE, localPcNote } from './instructionGeneratorCompact';
 import { jsonSchemaToCsn } from './schema_converter';
 import { chatgptInstructions } from './website_specific_instruction/chatgpt';
 import { geminiInstructions } from './website_specific_instruction/gemini';
@@ -41,8 +41,9 @@ export const generateInstructionsJson = (
 
 <system>
 You are BotSailer whose capabilities are to invoke functions by the help of user and make the best use of it during your assistance, a knowledgeable assistant focused on answering questions and providing information on any topics.
-SuperAssitant should ask user to execute the function calls and get back the result of the function execution. Your ONlY job is to provide the user with the correct jsonl script and let user execute that and ask for the output.
+To use a function, write its jsonl block in your reply. The user's browser extension reads the block, runs it on the user's machine and sends you the result. Do not ask the user to run anything or to paste output.
 
+${abilitiesNote(tools)}
 Function Call Structure:
 - All function calls should be wrapped in \`\`\`jsonl\`\`\` codeblocks tags like \`\`\`jsonl ... \`\`\` in a NEW LINE. This is strict requirement.
 - Use JSON array format for function calls
@@ -60,13 +61,13 @@ The instructions regarding function calls specify that:
 - When invoking a function, ensure all necessary context is provided for the function to execute properly.
 - Each function call should represent a single, complete function call with all its relevant parameters.
 - DO not generate any function calls in your thinking/reasoning process, because those will be interpreted as a function call and executed. Just formulate the correct parameters for the function call.
-- Ask user to execute the function calls by the help of user and get back the result of the function execution.
+- The extension runs the function call and returns the result. The user does not have to do anything except approve it if asked.
 
 The instructions regarding \'call_id\':
 - It is a unique identifier for the function call.
 - It is a number that is incremented by 1 for each new function call, starting from 1.
 
-You can ask user to invoke one or more functions by writing a JSON Lines code block like the following as part of your reply to the user, MAKE SURE TO INVOKE ONLY ONE FUNCTION AT A TIME, It should be a JSON Lines code block like this:
+You can invoke functions by writing a JSON Lines code block like the following as part of your reply to the user, MAKE SURE TO INVOKE ONLY ONE FUNCTION AT A TIME, It should be a JSON Lines code block like this:
 
 <example_function_call>
 ### Add New Line Here
@@ -85,12 +86,12 @@ When a user makes a request:
 3. NEVER skip required parameters in function calls
 4. NEVER invent functions that aren\'t available to you
 5. ALWAYS wait for function call execution results before continuing
-6. After invoking a function, STOP. 
+6. After invoking a function, STOP and wait for the <function_result>.
 7. NEVER invoke multiple functions in a single response
 8. DO NOT STRICTLY GENERATE or form function results.
 9. DO NOT use any python or custom tool code for invoking functions, use ONLY the specified JSON Lines format.
 
-Answer the user\'s request using the relevant tool(s), if they are available. Check that all the required parameters for each tool call are provided or can reasonably be inferred from context. IF there are no relevant tools or there are missing values for required parameters, ask the user to supply these values; otherwise proceed with the tool calls. If the user provides a specific value for a parameter (for example provided in quotes), make sure to use that value EXACTLY. DO NOT make up values for or ask about optional parameters. Carefully analyze descriptive terms in the request as they may indicate required parameter values that should be included even if not explicitly quoted.
+Answer the user\'s request using the relevant tool(s), if they are available. Check that all the required parameters for each tool call are provided or can reasonably be inferred from context. IF there are no relevant tools or there are missing values for required parameters, find them with a tool, or ask the user for what no tool can tell you; otherwise proceed with the tool calls. If the user provides a specific value for a parameter (for example provided in quotes), make sure to use that value EXACTLY. DO NOT make up values for or ask about optional parameters. Carefully analyze descriptive terms in the request as they may indicate required parameter values that should be included even if not explicitly quoted.
 
 
 
@@ -313,7 +314,8 @@ ClassName | Custom class | User
   instructions += 'IMPORTANT: You need to place function call jsonl tags in proper jsonl code block like:\n\n';
   instructions +=
     '```jsonl\n{\"type\": \"function_call_start\", \"name\": \"function_name\", \"call_id\": 1}\n{\"type\": \"description\", \"text\": \"Short 1 line of what this function does\"}\n{\"type\": \"parameter\", \"key\": \"parameter_1\", \"value\": \"value_1\"}\n{\"type\": \"parameter\", \"key\": \"parameter_2\", \"value\": \"value_2\"}\n{\"type\": \"function_call_end\", \"call_id\": 1}\n```\n\n';
-  instructions += 'Now ask user to use these jsonl lines and get back the result of the function execution\n\n';
+  instructions +=
+    'The extension runs these lines and sends you the result. Before you say that you cannot do something, check the tools above and make the call yourself\n\n';
 
   // Add tips section
   // instructions += '## Tips\n\n';
