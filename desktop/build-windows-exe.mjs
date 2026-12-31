@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { buildWindow } from './build-window.mjs';
 import { assetPrefix, listExtensionFiles } from './bundled-extension.mjs';
+import { runnerAsset } from './tools/python.mjs';
 import { version } from './updates.mjs';
 
 if (process.platform !== 'win32') throw Error('Build the Windows executable on Windows with Node 25.5+.');
@@ -61,6 +62,7 @@ writeFileSync(
     disableExperimentalSEAWarning: true,
     assets: {
       'BotSailerWindow.exe': windowProgram,
+      [runnerAsset]: resolve(import.meta.dirname, 'tools', runnerAsset),
       ...Object.fromEntries(extension.map(([name, file]) => [assetPrefix + name, file])),
     },
   }),

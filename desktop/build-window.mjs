@@ -29,6 +29,7 @@ export function writeIcon(target) {
 export function buildWindow(folder = resolve(import.meta.dirname, '../build')) {
   if (process.platform !== 'win32') throw Error('Build the window on Windows.');
   const framework = join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319');
+  const metadata = join(process.env.SystemRoot, 'System32/WinMetadata');
   const output = join(folder, 'BotSailerWindow.exe');
   const icon = join(folder, 'BotSailer.ico');
   mkdirSync(folder, { recursive: true });
@@ -47,7 +48,7 @@ export function buildWindow(folder = resolve(import.meta.dirname, '../build')) {
       '/win32manifest:' + join(source, 'app.manifest'),
       '/resource:' + join(source, 'Window.xaml') + ',Window.xaml',
       '/resource:' + join(icons, 'icon-128.png') + ',icon.png',
-      '/lib:' + framework + ',' + join(framework, 'WPF'),
+      '/lib:' + framework + ',' + join(framework, 'WPF') + ',' + metadata,
       ...[
         'PresentationCore',
         'PresentationFramework',
@@ -58,8 +59,15 @@ export function buildWindow(folder = resolve(import.meta.dirname, '../build')) {
         'System.Web.Extensions',
         'UIAutomationClient',
         'UIAutomationTypes',
+        'System.Runtime',
+        'System.Runtime.InteropServices.WindowsRuntime',
+        'System.Runtime.WindowsRuntime',
       ].map(name => '/reference:' + name + '.dll'),
-      ...['App.cs', 'Native.cs', 'ScreenTools.cs'].map(name => join(source, name)),
+      // Text recognition, video frames and PDF pages come from Windows itself.
+      ...['Data', 'Foundation', 'Globalization', 'Graphics', 'Media', 'Storage'].map(
+        name => '/reference:Windows.' + name + '.winmd',
+      ),
+      ...['App.cs', 'Native.cs', 'ScreenTools.cs', 'MediaTools.cs'].map(name => join(source, name)),
     ],
     { stdio: 'inherit' },
   );

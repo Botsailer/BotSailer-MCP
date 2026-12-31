@@ -6,6 +6,10 @@ import { githubTools, runGitHubTool } from './tools/github-actions.mjs';
 import { skillTools, runSkillTool } from './tools/skills.mjs';
 import { httpTools, sendHttpRequest } from './tools/http-request.mjs';
 import { runScreenTool, screenTools } from './tools/screen.mjs';
+import { mediaTools, runMediaTool } from './tools/media.mjs';
+import { memoryTools, runMemoryTool } from './tools/memory.mjs';
+import { onlineTools, runOnlineTool } from './tools/online-data.mjs';
+import { pythonTools, startPython } from './tools/python.mjs';
 import http from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
@@ -21,10 +25,11 @@ import {
 } from './tools/command-runner.mjs';
 
 function makeToolResponse(result, isError = false) {
-  const { text, ...details } = typeof result === 'string' ? { text: result } : result;
+  const { text, images = [], ...details } = typeof result === 'string' ? { text: result } : result;
   // The extension reads _meta to show what changed and to offer Undo.
   const _meta = Object.keys(details).length ? { 'botsailer.app/files': details } : undefined;
-  return { content: [{ type: 'text', text }], isError, ...(_meta && { _meta }) };
+  const pictures = images.map(image => ({ type: 'image', ...image }));
+  return { content: [{ type: 'text', text }, ...pictures], isError, ...(_meta && { _meta }) };
 }
 
 const systemErrors = {
@@ -63,6 +68,10 @@ const operations = {
   ...httpTools,
   ...screenTools,
   ...terminalTools,
+  ...pythonTools,
+  ...mediaTools,
+  ...onlineTools,
+  ...memoryTools,
   cancel_command: [
     'Stop a started command and every program it started, including one it left running in the background.',
     { job_id: z.string().uuid() },
@@ -89,7 +98,9 @@ const allowedDuringProjectCommand = new Set([
   'list_skills',
   'use_skill',
   'http_request',
-  ...Object.keys(screenTools),
+  ...Object.keys({ ...screenTools, ...onlineTools, ...memoryTools }),
+  'view_media',
+  'read_image_text',
 ]);
 
 // Chromium omits Origin on GET requests from an extension that has access to the site (such as "all sites").
@@ -151,7 +162,7 @@ export function createLocalMcpServer(project, requestDesktopApproval, { screen, 
           return makeToolResponse('Not run: an earlier request is still waiting for an answer on the desktop.', true);
         let approved = false;
         const run = async () => {
-          const startsCommand = name === 'run_command' || name === 'run_terminal';
+          const startsCommand = ['run_command', 'run_terminal', 'run_python'].includes(name);
           // Terminal commands can be long-lived servers, so they only block starting another command.
           if (
             current &&
@@ -184,21 +195,31 @@ export function createLocalMcpServer(project, requestDesktopApproval, { screen, 
           if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
           if (name === 'http_request') return makeToolResponse(await sendHttpRequest(args, signal, remaining()));
           if (Object.hasOwn(screenTools, name)) return await runScreenTool(screen, name, args, signal, remaining());
+          if (Object.hasOwn(mediaTools, name))
+            return makeToolResponse(await runMediaTool(screen, project, name, args, signal, remaining()));
+          if (Object.hasOwn(onlineTools, name))
+            return makeToolResponse(await runOnlineTool(name, args, signal, remaining()));
+          if (name === 'memory') return makeToolResponse(runMemoryTool(args));
           if (name === 'github_actions')
             return makeToolResponse(await runGitHubTool(project, args, signal, remaining()));
           if (startsCommand) {
             // The browser can reconnect while a command runs, so the extension owns the job, not the connection.
-            const job = { owner: sessions.get(transport.sessionId).origin, terminal: name === 'run_terminal' };
-            const result = job.terminal
-              ? startTerminalCommand(job, project, args, Math.min(10000, Math.max(1000, remaining() - 1000)))
-              : startProjectCommand(job, project, args);
+            const job = { owner: sessions.get(transport.sessionId).origin, terminal: name !== 'run_command' };
+            const waitMs = Math.max(1000, remaining() - 1000);
+            const result =
+              name === 'run_python'
+                ? startPython(job, project, args, Math.min(20000, waitMs))
+                : job.terminal
+                  ? startTerminalCommand(job, project, args, Math.min(10000, waitMs))
+                  : startProjectCommand(job, project, args);
             if (job.child) {
               current = job;
               jobs.set(job.id, job);
               if (jobs.size > 20) jobs.delete(jobs.keys().next().value);
             }
             signal.addEventListener('abort', () => void stopCommand(job), { once: true });
-            return makeToolResponse(await result, job.failed);
+            const text = await result;
+            return makeToolResponse({ text, images: job.images }, job.failed);
           }
           if (name === 'cancel_command') {
             const job = findOwnJob(args.job_id);
@@ -239,7 +260,7 @@ export function createLocalMcpServer(project, requestDesktopApproval, { screen, 
       async ({ job_id }) => {
         const job = findOwnJob(job_id);
         if (!job) return makeToolResponse('No matching job.', true);
-        return makeToolResponse(formatCommandStatus(job), job.failed);
+        return makeToolResponse({ text: formatCommandStatus(job), images: job.images }, job.failed);
       },
     );
     let tasks = [];

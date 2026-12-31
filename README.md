@@ -1,6 +1,6 @@
 # BotSailer
 
-**1.2.0** · **botsailer** · 31 December 2026 · [MIT](LICENSE)
+**1.3.0** · **botsailer** · 31 December 2026 · [MIT](LICENSE)
 
 BotSailer lets an AI chat search the web, work on a project, run commands and, if you allow it, see and control your screen. It works with [Venice Agent](https://venice.ai/chat/agent), [Venice Classic](https://venice.ai/chat/classic), [DeepSeek](https://chat.deepseek.com/) and [other supported chats](chrome-extension/manifest.ts).
 
@@ -12,6 +12,9 @@ BotSailer lets an AI chat search the web, work on a project, run commands and, i
 | Use the AI skills installed on your PC | The extension and the Windows helper |
 | Send HTTP requests or run terminal commands | The extension and the Windows helper |
 | Let the AI see your screen, click and type | The extension and the Windows helper |
+| Run Python and make Excel, Word, PDF or ZIP files | The helper and Python 3.9 or newer |
+| Check pictures and videos, read text in photos and scans | The extension and the Windows helper |
+| Get market prices and news, keep notes across chats | The extension and the Windows helper |
 | Review local Git changes | The helper, Git on PATH and a repository selected as the project |
 
 ## Quick start
@@ -22,7 +25,7 @@ BotSailer lets an AI chat search the web, work on a project, run commands and, i
    1. Paste the copied address and press **Enter**.
    2. Turn on **Developer mode** and leave it on. Browsers disable the extension without it.
    3. Choose **Load unpacked**, press **Copy folder** in BotSailer, and paste the folder. If you already had BotSailer there from another folder, remove that copy first.
-4. Reload your open AI chats. The window shows **Browser connected**, and **Computer** in the chat sidebar shows 30 tools.
+4. Reload your open AI chats. The window shows **Browser connected**, and **Computer** in the chat sidebar shows 37 tools.
 5. For search, open the extension's **Settings → Allow Bing for web search** and approve access to `www.bing.com`. Leave **Your AI can read tabs** enabled. General tab control is optional.
 6. Start a new chat with BotSailer instructions enabled.
 
@@ -129,6 +132,10 @@ If a call arrives broken or cut off, nothing runs and the AI gets the reason, so
 | See the screen | `take_screenshot` attaches a picture of a monitor, one window or an enlarged part to the chat, together with the controls and text of the window, their positions, open menus and the titles of your other windows. `read_window` returns the text and controls of a window. `list_windows` lists open windows. |
 | Control the PC | `control_computer` clicks, drags, scrolls, types and presses keys, up to 40 steps in one call. It finds controls by their visible name and can wait for text or a window. |
 | Use skills | `list_skills` finds AI skills installed on this PC. `use_skill` loads the instructions or a supporting file of one skill. |
+| Run Python | `run_python` runs a script and returns its output, charts as pictures and the names of the files it wrote. It makes `.xlsx`, `.docx`, `.pptx`, `.pdf` and `.zip` files. |
+| Look at media | `view_media` shows a picture, a PDF page or frames of a video. `read_image_text` reads the text in photos, scans and receipts. `annotate_image` draws boxes, arrows and labels and saves a new file. |
+| Markets and news | `market_data` returns prices and price history of stocks, ETFs, indexes, currencies and crypto. `news_feed` searches the news or reads any RSS or Atom feed. |
+| Remember | `memory` saves, finds and deletes notes that later chats can read. |
 | Plan | `task_list` reads or replaces the session checklist. |
 
 Example `edit_file` preview. Each edit refers to the text after the preceding edits. Repeat without `preview` to apply after review.
@@ -156,6 +163,15 @@ The AI can look at an app with `take_screenshot` or `read_window` and act in it 
 - These tools skip the BotSailer window, so the AI cannot approve its own requests with them. A terminal command you allow has no such limit. Windows also blocks it in apps that run as administrator and in permission prompts.
 - One call can hold a whole sequence, such as opening a menu, waiting for a dialog and filling it in. BotSailer waits on your PC until the app is ready, so the AI does not need a message for each step.
 - Move the mouse to take over. BotSailer stops at once and tells the AI to ask before it goes on. **Ctrl+Alt+Backspace** also turns the switches off. Do not type while it works.
+
+### Python, media, markets and notes
+
+- **Python is not a sandbox.** `run_python` uses the Python installed on your PC and runs with your Windows account permissions, like a terminal command. Without Python, the AI can offer to install it.
+- Packages that a script needs are downloaded from PyPI into `%LOCALAPPDATA%\BotSailer\Python`. Your own Python stays as it is.
+- Files a script writes have no recovery copy. A PDF is printed with Edge, Chrome or Brave.
+- Pictures, videos, PDF pages and text recognition are handled on your PC by Windows. Text recognition covers the languages installed in Windows, and often fails on handwriting. Windows must be able to play a video, which MP4 with H.264 always allows. Its sound is not included.
+- Market data comes from Yahoo Finance, which has no official public interface. It can be delayed or stop working. There are no options chains. News searches use Google News, whose feed is for personal, non-commercial use.
+- Notes are saved in `%LOCALAPPDATA%\BotSailer\memory.json`. Every AI chat that uses BotSailer can read them, so keep passwords out.
 
 ### GitHub Actions
 

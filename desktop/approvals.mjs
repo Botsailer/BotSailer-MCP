@@ -10,6 +10,7 @@ export const screenSwitch = {
 };
 
 const titles = {
+  annotate_image: 'Draw on a picture',
   cancel_command: 'Stop a command',
   check_types: 'Check code for errors',
   control_computer: 'Use the mouse and keyboard',
@@ -26,22 +27,34 @@ const titles = {
   list_files: 'List files',
   list_skills: 'List installed skills',
   list_windows: 'List open windows',
+  market_data: 'Get market prices',
+  memory: 'Use saved notes',
   move_file: 'Move a file',
+  news_feed: 'Get news',
   notebook: 'Open a notebook',
   project_info: 'Read project details',
   read_file: 'Read a file',
+  read_image_text: 'Read the text in a picture',
   read_window: 'Read the text in a window',
   restore_file: 'Restore a saved file',
   run_command: 'Run a project command',
+  run_python: 'Run a Python script',
   run_terminal: 'Run a terminal command',
   search_files: 'Search files',
   take_screenshot: 'Take a screenshot',
   undo_changes: 'Undo file changes',
   use_skill: 'Load a skill',
+  view_media: 'Look at a picture or video',
 };
 const warnings = {
   run_command: 'Project and dependency scripts run with your Windows account permissions.',
   run_terminal: 'Runs with your Windows account permissions and can change anything on this PC, not only the project.',
+  run_python:
+    'Runs with your Windows account permissions and can change anything on this PC. Listed packages are downloaded from PyPI.',
+  memory: 'Saved notes stay on this PC, and any later AI chat that uses BotSailer can read them.',
+  view_media: 'The AI chat receives the picture.',
+  market_data: 'The symbols are sent to Yahoo Finance.',
+  news_feed: 'The search is sent to Google News, or the request to the shown feed.',
   http_request: 'Sent from this PC. It can reach local services and carry the shown headers.',
   delete_file: 'The original is removed after a recovery copy is saved.',
   take_screenshot: 'The AI chat receives the picture, the text in the window and the titles of your open windows.',

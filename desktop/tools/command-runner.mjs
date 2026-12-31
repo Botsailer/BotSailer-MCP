@@ -192,7 +192,7 @@ export function formatCommandStatus(job) {
   );
 }
 
-function resolveDirectory(project, directory) {
+export function resolveDirectory(project, directory) {
   const cwd = project.resolveProjectPath(directory);
   if (!fs.statSync(cwd).isDirectory()) throw Error('Choose a project directory.');
   return cwd;
@@ -218,7 +218,7 @@ export function startProjectCommand(job, project, { command, path: directory }) 
   return launch(job, file, args, { cwd, env: { CI: 'true' } }, { label: command });
 }
 
-async function launch(job, file, args, options, { waitMs = 3500, minutes = 10, label = 'Terminal command' }) {
+export async function launch(job, file, args, options, { waitMs = 3500, minutes = 10, label = 'Terminal command' }) {
   const startedAt = Date.now();
   const child = spawn(file, args, {
     ...options,

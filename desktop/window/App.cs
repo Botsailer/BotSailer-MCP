@@ -30,6 +30,7 @@ namespace BotSailer {
   static class App {
     static readonly StreamWriter output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
     static readonly ScreenTools tools = new ScreenTools();
+    static readonly MediaTools media = new MediaTools();
     static readonly BlockingCollection<Args> commands = new BlockingCollection<Args>();
     static readonly HashSet<int> cancelled = new HashSet<int>();
     static int running;
@@ -59,7 +60,12 @@ namespace BotSailer {
     }
 
     static void StopRunning() {
-      lock (cancelled) if (running != 0) tools.Cancel();
+      lock (cancelled) if (running != 0) CancelRunning();
+    }
+
+    static void CancelRunning() {
+      tools.Cancel();
+      media.Cancel();
     }
 
     static void ReadInput(Application app, MainWindow window) {
@@ -72,7 +78,7 @@ namespace BotSailer {
             case "cancel":
               lock (cancelled) {
                 int id = (int)message["id"];
-                if (running == id) tools.Cancel(); else cancelled.Add(id);
+                if (running == id) CancelRunning(); else cancelled.Add(id);
               }
               break;
             default: app.Dispatcher.BeginInvoke(new Action(() => window.Apply(message))); break;
@@ -93,7 +99,8 @@ namespace BotSailer {
         var reply = new Args { { "reply", id } };
         try {
           if (skip) throw new ToolError("Stopped by the user.");
-          reply["result"] = tools.Run((string)message["command"], message);
+          var command = (string)message["command"];
+          reply["result"] = MediaTools.Handles(command) ? media.Run(command, message) : tools.Run(command, message);
         } catch (ToolError error) {
           reply["error"] = error.Message;
         } catch (Exception error) {

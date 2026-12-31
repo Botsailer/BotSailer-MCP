@@ -298,7 +298,7 @@ namespace BotSailer {
       return true;
     }
 
-    static byte[] Encode(Bitmap picture, Size size) {
+    internal static byte[] Encode(Bitmap picture, Size size) {
       using (var scaled = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb))
       using (var options = new EncoderParameters(1))
       using (var stream = new MemoryStream()) {

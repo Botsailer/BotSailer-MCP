@@ -162,6 +162,15 @@ export class ProjectWorkspace {
     return id;
   }
 
+  exists(file) {
+    try {
+      return fs.existsSync(this.resolveProjectPath(file));
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
   /** Writes a file that may be missing, with its folders. Returns the change for the result. */
   writeSavedFile(file, bytes) {
     this.createDirectory(path.dirname(file));
