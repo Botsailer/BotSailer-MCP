@@ -38,7 +38,7 @@
         <ControlTemplate TargetType="Button">
           <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value="0.86"/></Trigger>
@@ -133,7 +133,8 @@
       </DockPanel>
     </Border>
 
-    <Border Grid.Row="2" x:Name="SwitchCard" Style="{StaticResource CardBox}" Margin="0,0,0,12">
+    <ScrollViewer Grid.Row="2" x:Name="SwitchScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Border x:Name="SwitchCard" Style="{StaticResource CardBox}" Margin="0,0,0,12">
       <StackPanel>
         <DockPanel>
           <Button x:Name="AllOff" Content="Turn all off" DockPanel.Dock="Right" Padding="10,4" FontSize="12"/>
@@ -143,6 +144,8 @@
                    TextWrapping="Wrap" MinHeight="32" Margin="0,6,0,2" AutomationProperties.LiveSetting="Polite"/>
         <ToggleButton x:Name="Autonomous" Style="{StaticResource Switch}" Content="Autonomous chats"
                       Tag="Chats where you turned on Autonomous"/>
+        <ToggleButton x:Name="AnyPath" Style="{StaticResource Switch}" Margin="16,0,0,0"
+                      Content="Files on all drives" Tag="Autonomous only. Read, change or delete outside the project."/>
         <ToggleButton x:Name="Everything" Style="{StaticResource Switch}" Content="All chats"
                       Tag="Every chat that uses BotSailer in your browser"/>
         <Border Height="1" Background="{StaticResource Line}" Margin="0,6,0,6"/>
@@ -154,11 +157,15 @@
       </StackPanel>
     </Border>
 
+    </ScrollViewer>
+
     <!-- A request takes the place of the activity list, so nothing above it moves under the pointer. -->
     <Border Grid.Row="3" x:Name="ActivityCard" Style="{StaticResource CardBox}">
       <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
           <Button x:Name="OpenSetup" Content="Add to browser" DockPanel.Dock="Right" Padding="10,4" FontSize="12"/>
+          <Button x:Name="ClearActivity" Content="Clear" DockPanel.Dock="Right" Padding="10,4" FontSize="12"
+                  Margin="0,0,8,0" ToolTip="Clear activity history. Running commands keep running."/>
           <TextBlock Text="Activity" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
         <Grid>

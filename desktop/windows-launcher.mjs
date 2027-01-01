@@ -1,3 +1,4 @@
+import { createActivity, summarize } from './activity.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,16 +44,6 @@ const portProblem = error =>
     ? `Port ${port} is busy. Close the other BotSailer window or MCP proxy first.`
     : error.message;
 
-/** One line that identifies the call in the activity list. */
-function summarize(args) {
-  const steps = Array.isArray(args.actions) && args.actions.map(step => step.action).join(', ');
-  const first = args.edits?.[0]?.path ?? args.files?.join(', ') ?? args.paths?.join(', ');
-  const text = args.command ?? args.url ?? args.path ?? steps ?? first ?? args.window ?? args.query ?? args.name ?? '';
-  return formatValue(String(text || first || ''))
-    .replace(/\s+/g, ' ')
-    .slice(0, 200);
-}
-
 const formatDetails = args =>
   Object.entries(args)
     .map(([key, value]) => {
@@ -69,7 +60,7 @@ function runWindow(folder) {
   let status = 'setup';
   let error;
   let connections = 0;
-  let lastAllowed;
+  const activity = createActivity(message => window.send(message));
   let extension = {};
   try {
     extension = { folder: prepareExtension(dataFolder) };
@@ -102,17 +93,8 @@ function runWindow(folder) {
         timeoutMs,
       });
     },
-    onDecision(request, allowed, how) {
-      if (allowed) lastAllowed = request;
-      const problem = { timeout: 'No answer', cancelled: 'Cancelled', stopped: 'Stopped' }[how] ?? 'Declined';
-      showActivity(request, allowed ? 'Running' : problem);
-    },
   });
 
-  function showActivity(request, state) {
-    const { id, name, args } = request;
-    window.send({ type: 'activity', id, title: describeTool(name), detail: summarize(args), state });
-  }
   function showState() {
     const { switches } = approvals;
     window.send({ type: 'state', project: project?.root ?? null, status, error, connections, switches });
@@ -179,10 +161,8 @@ function runWindow(folder) {
         }
         showState();
       },
-      onResult(_name, ok) {
-        if (lastAllowed) showActivity(lastAllowed, ok ? 'Done' : 'Failed');
-        lastAllowed = undefined;
-      },
+      allowsAnyPath: approvals.allowsAnyPath,
+      onActivity: activity.recordActivity,
     }));
     [status, error, connections] = ['starting', undefined, 0];
     own.on('error', problem => {
@@ -198,7 +178,9 @@ function runWindow(folder) {
   }
 
   window.on('message', message => {
-    if (message.type === 'switch') approvals.setSwitch(message.name, message.on);
+    if (message.type === 'details') activity.select(message.id);
+    else if (message.type === 'clearActivity') activity.clear();
+    else if (message.type === 'switch') approvals.setSwitch(message.name, message.on);
     else if (message.type === 'answer') approvals.answer(message.id, message.choice);
     else if (message.type === 'stop') approvals.stopAll();
     else if (message.type === 'project') openProject(message.path);

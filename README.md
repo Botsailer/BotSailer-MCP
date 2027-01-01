@@ -73,6 +73,8 @@ Autonomous lets the AI work through a task by itself. It runs new tool calls, ad
 4. It opens tabs behind the chat. A tab it opened closes once the AI has read it. Tabs stay open if you opened them, switched to them yourself, or the AI clicked or typed in them.
 5. You can switch to another tab or window while it works. Keep the chat tab open.
 
+Click a desktop **Activity** row to inspect the full tool request and returned response, including errors. Use **Show command and text output** to read multiline commands directly. The last 100 calls stay in memory and may contain sensitive data. **Clear** removes the list and details without stopping running commands or deleting recovery copies.
+
 Autonomous ends when you turn it off, open another chat or reload the page. In Venice, a draft or an unsent upload holds the results until you clear or send it, the bar above the message box says what it waits for, and **Send as file** puts the results into one text attachment.
 
 **Auto mode** in the same menu is the milder choice. It runs and sends results too, but still asks for each Bing search and follows your browser action preferences. Your selection persists for the site.
@@ -150,7 +152,7 @@ Example `edit_file` preview. Each edit refers to the text after the preceding ed
 }
 ```
 
-Text editing supports files up to 10 MB and keeps their encoding (UTF-8, UTF-16 or windows-1252), byte order mark and line endings. Use project-relative paths. Recovery copies stay under `%LOCALAPPDATA%\BotSailer\Recovery` until you remove them. They can contain sensitive data. Type checks use the nearest tsconfig or inferred settings. Use `config` to select a leaf project in a monorepo. Install the project's dependencies for accurate results. The checker limits source projects to 3,500 files. It cannot resolve dependencies outside the chosen root.
+Text editing supports files up to 10 MB and keeps their encoding (UTF-8, UTF-16 or windows-1252), byte order mark and line endings. Relative paths start in the selected project. For absolute Windows drive paths such as `D:\Photos\screen.png`, enable **Autonomous chats** and **Files on all drives** in the desktop window. This lets Autonomous file and media tools read, change and delete files across drives as your Windows account. Other chats keep the project scope for those tools. Turning off Autonomous chats resets this permission. Terminal and Python commands have separate access and are not confined to the selected folder. Recovery copies stay under `%LOCALAPPDATA%\BotSailer\Recovery` until you remove them. They can contain sensitive data. Type checks use the nearest tsconfig or inferred settings. Use `config` to select a leaf project in a monorepo. Install the project's dependencies for accurate results. The checker limits source projects to 3,500 files. It cannot resolve dependencies outside the chosen root.
 
 ### Screen, mouse and keyboard
 

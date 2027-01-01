@@ -1,7 +1,22 @@
-import { attachResultsAsFile, autonomousId, onChatNavigation, stopAutonomous } from '../../core/autonomous';
+import {
+  attachResultsAsFile,
+  autonomousId,
+  onChatNavigation,
+  stopAutonomous,
+  subscribeAutonomous,
+} from '../../core/autonomous';
 import { plural, showDelivery } from '../../services/work-summary';
 import { pause, pollPause } from '../../core/pause';
-import { findTurn, isCurrentTurn, lastTurn, placeOf, sameChat, type CallPlace } from '../../core/venice-turn';
+import {
+  endedWithoutAnswer,
+  findTurn,
+  isCurrentTurn,
+  lastTurn,
+  placeOf,
+  sameChat,
+  turnMark,
+  type CallPlace,
+} from '../../core/venice-turn';
 import { createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { platformForUrl } from '@extension/storage';
@@ -64,6 +79,14 @@ interface Delivery {
   retryAt: number;
 }
 
+const lastMark = () => turnMark(lastTurn());
+
+const MAX_REMINDERS = 2;
+const GO_ON =
+  '[BotSailer] Your last reply ended without an answer or a tool call. ' +
+  'If you saved a screenshot, use view_media with its path to inspect it. If the task is unfinished, write the ' +
+  'next tool call as a jsonl block in your reply itself, not only in your thinking. If it is finished, tell me the result.';
+
 const expectedText = (results: string[]) => '---\n' + results.join('\n\n').replace(/\r\n?/g, '\n').trim();
 const callKey = (panel: Element) =>
   ['data-call-id', 'data-function-name', 'data-call-signature'].map(name => panel.getAttribute(name)).join(' ');
@@ -94,7 +117,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   private readonly submittedFiles = new Map<File, Element | undefined>();
   private readonly pickedFiles = new WeakMap<File, number>();
 
-  // The reply the user stopped in Venice itself, and how many calls in a row were cut off.
+  // The user's message whose reply was stopped in Venice itself, and how many calls in a row were cut off.
   private stoppedTurn?: Element;
   private cutOff = 0;
   private watching = false;
@@ -117,7 +140,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
         } else if (Date.now() - since > 8000) {
           this.cutOff++;
           // Do not restart a reply the user stopped, or repeat a call that never gets through.
-          const report = turn !== this.stoppedTurn && this.cutOff <= 3;
+          const report = turnMark(turn) !== this.stoppedTurn && this.cutOff <= 3;
           for (const card of cards)
             failUnfinishedCall(card, report && isCurrentTurn(card._mcpSource ?? card) && !card.closest(USER_MESSAGE));
           return;
@@ -129,6 +152,90 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     }
   }
 
+  private reminders = 0;
+  private unsubscribeAutonomous?: () => void;
+  private replyGrant?: string;
+
+  /**
+   * An AI can end its reply after only thinking about the next step. In Autonomous nobody is there to notice, so
+   * ask it to go on, but not forever.
+   */
+  private async watchEmptyReplies(): Promise<void> {
+    const grant = autonomousId();
+    if (!grant || this.replyGrant === grant) return;
+    this.replyGrant = grant;
+    this.reminders = 0;
+    // The reply that was there when Autonomous was turned on is the user's business.
+    let handled = lastMark();
+    let candidate: Element | undefined;
+    let previousText: string | null = null;
+    let since = 0;
+    let told = false;
+    try {
+      while (this.observer && autonomousId() === grant) {
+        await pollPause(1000);
+        if (!this.observer || autonomousId() !== grant) return;
+        const turn = lastTurn();
+        const mark = turnMark(turn);
+        const input = this.findPromptTextarea();
+        if (
+          !turn ||
+          !input?.form ||
+          mark === handled ||
+          mark === this.stoppedTurn ||
+          this.delivery ||
+          generating(input.form) ||
+          !useUIStore.getState().mcpEnabled ||
+          !endedWithoutAnswer(turn)
+        ) {
+          since = 0;
+          if (told) showDelivery();
+          told = false;
+          continue;
+        }
+        if (!since || candidate !== mark || previousText !== turn.textContent) {
+          candidate = mark;
+          previousText = turn.textContent;
+          since = Date.now();
+        }
+        if (Date.now() - since < 3000) continue;
+        if (this.reminders >= MAX_REMINDERS) {
+          showDelivery('The AI keeps ending its reply without an answer. Send a message to go on.');
+          told = true;
+          continue;
+        }
+        // Never mix with what the user is writing.
+        if (input.value || inputChips.hasPending() || this.holdsFile(input.form, [])) continue;
+        if (!mark || this.submitting) continue;
+        const stillWaiting = () => {
+          const current = lastTurn();
+          return (
+            autonomousId() === grant &&
+            !!current &&
+            turnMark(current) === mark &&
+            mark !== this.stoppedTurn &&
+            !this.delivery &&
+            this.canSendResults(input) &&
+            !inputChips.hasPending() &&
+            input.value === GO_ON &&
+            endedWithoutAnswer(current)
+          );
+        };
+        if (!(await this.insertText(GO_ON, { raw: true, targetElement: input }))) continue;
+        since = 0;
+        if (await this.submitForm({ formElement: input.form }, undefined, stillWaiting)) {
+          handled = mark;
+          this.reminders++;
+        } else this.clearOutdated(input, { text: GO_ON, files: [] });
+      }
+    } finally {
+      if (this.replyGrant === grant) {
+        if (told) showDelivery();
+        this.replyGrant = undefined;
+      }
+    }
+  }
+
   private endDelivery(): void {
     this.delivery = undefined;
     showDelivery();
@@ -137,6 +244,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   // Group a complete assistant turn, including slow or approval-gated calls.
   queueToolResult(panel: Element, result: string, images: File[] = []): void {
     if (!panel.classList.contains('unfinished')) this.cutOff = 0;
+    this.reminders = 0;
     const place = placeOf(panel);
     const { mcpEnabled, preferences } = useUIStore.getState();
     const automation = autonomousId();
@@ -387,21 +495,21 @@ export class VeniceAdapter extends BaseAdapterPlugin {
 
   // Venice can leave a file in its upload field after sending it.
   private wasSent(file: File): boolean {
-    return this.submittedFiles.has(file) && this.submittedFiles.get(file) !== lastTurn();
+    return this.submittedFiles.has(file) && this.submittedFiles.get(file) !== lastMark();
   }
 
   // Runs before the site handles the click or key. The files count as sent once a new turn appears.
   private readonly noteSubmit = (e: Event): void => {
     const input = this.findPromptTextarea();
     if (!input?.form || !(e.target instanceof Element)) return;
-    if (e.isTrusted && e.type === 'click' && input.form.contains(e.target.closest(STOP))) this.stoppedTurn = lastTurn();
+    if (e.isTrusted && e.type === 'click' && input.form.contains(e.target.closest(STOP))) this.stoppedTurn = lastMark();
     const sends =
       e instanceof KeyboardEvent
         ? e.isTrusted && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === input
         : input.form.contains(e.target.closest(SEND));
     if (!sends) return;
     for (const field of input.form.querySelectorAll<HTMLInputElement>('input[type=file]'))
-      for (const file of field.files ?? []) if (!this.wasSent(file)) this.submittedFiles.set(file, lastTurn());
+      for (const file of field.files ?? []) if (!this.wasSent(file)) this.submittedFiles.set(file, lastMark());
   };
 
   private readonly notePicked = (e: Event): void => {
@@ -484,6 +592,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
       attachment?: { note: string };
       files: File[];
     },
+    reminderValid?: () => boolean,
   ): Promise<boolean> {
     const input = this.findPromptTextarea();
     const form = input?.form;
@@ -491,15 +600,16 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     const path = location.pathname;
     this.submitting = true;
     try {
-      await inputChips.flushBeforeSubmit(this);
+      if (!reminderValid) await inputChips.flushBeforeSubmit(this);
       const attachment = automatic?.attachment;
       const files = automatic?.files ?? [];
       if (files.length) await pause(400);
-      const expected = attachment?.note ?? (automatic && expectedText(automatic.results));
+      const expected = reminderValid ? GO_ON : (attachment?.note ?? (automatic && expectedText(automatic.results)));
       // React mounts and enables Send asynchronously after receiving the prompt.
       const deadline = Date.now() + (automatic?.automation ? 20000 : files.length ? 15000 : 5000);
       do {
         if (
+          (reminderValid && !reminderValid()) ||
           !sameChat(path) ||
           this.findPromptTextarea() !== input ||
           input.form !== form ||
@@ -540,17 +650,17 @@ export class VeniceAdapter extends BaseAdapterPlugin {
           el => !row?.contains(el),
         );
         if (button && attached && !uploading) {
-          const turn = lastTurn();
+          const mark = lastMark();
           button.click();
           // Leave the cursor in the message box unless the user is somewhere else on the page.
           const focused = document.activeElement;
           if (automatic && (!focused || focused === document.body || form.contains(focused)))
             input.focus({ preventScroll: true });
           // Venice empties the box or starts answering at once. If it did neither, the click was lost.
-          if (!automatic) return true;
+          if (!automatic && !reminderValid) return true;
           const clicked = Date.now();
           while (Date.now() - clicked < 5000) {
-            if (input.value.trim() !== expected || !input.isConnected || generating(form) || lastTurn() !== turn)
+            if (input.value.trim() !== expected || !input.isConnected || generating(form) || lastMark() !== mark)
               return true;
             await pollPause(100);
           }
@@ -591,6 +701,8 @@ export class VeniceAdapter extends BaseAdapterPlugin {
     document.addEventListener('click', this.noteSubmit, true);
     document.addEventListener('keydown', this.noteSubmit, true);
     document.addEventListener('change', this.notePicked, true);
+    this.unsubscribeAutonomous = subscribeAutonomous(() => void this.watchEmptyReplies());
+    void this.watchEmptyReplies();
     this.syncComposerPopover();
   }
 
@@ -632,6 +744,7 @@ export class VeniceAdapter extends BaseAdapterPlugin {
   async deactivate(): Promise<void> {
     stopAutonomous();
     this.endDelivery();
+    this.unsubscribeAutonomous?.();
     this.observer?.disconnect();
     this.observer = undefined;
     document.removeEventListener('click', this.noteSubmit, true);

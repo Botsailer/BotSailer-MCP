@@ -106,6 +106,8 @@ export const abilitiesNote = (tools: Array<{ name: string }>): string => {
 - These tools are real and connected. Do the work yourself by writing the tool call. Do not say that you have no
   shell, file or PC access when a listed tool provides it, and do not hand the user a script or command to run and
   paste back.
+- Write the tool call in the reply itself, never only in your thinking. Until the task is finished, end every reply
+  with a tool call or a question, not with a plan such as "Let me look at the screenshot".
 - When something fails, find the cause with the tools: run the check, read the result, fix it and try again.
 - If you need something that is not listed, call tool_lookup with query "*" first, because tools can connect later.
   If it is still missing, tell the user exactly what is missing.

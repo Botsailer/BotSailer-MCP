@@ -1,8 +1,8 @@
 import { autonomousId, isNewChatAddress } from '../../../core/autonomous';
 import { isFreshCall } from '../../../core/fresh-calls';
 import { isNewChatPath } from '../../../core/auto-instructions';
-import { pollPause } from '../../../core/pause';
-import { scopeSignature, isCurrentTurn, sameChat } from '../../../core/venice-turn';
+import { pause, pollPause } from '../../../core/pause';
+import { scopeSignature, isCurrentTurn, isLaterTurn, sameChat, veniceTurn } from '../../../core/venice-turn';
 import { useUIStore } from '../../../stores/ui.store';
 import { useToolStore } from '../../../stores/tool.store';
 import { CONFIG } from '../core/config';
@@ -17,7 +17,7 @@ import {
 } from './components';
 import { cardSettings, decorateBrowserCard, shouldAutoRun } from './browserCard';
 import { applyThemeClass } from '../utils/themeDetector';
-import { getPreviousExecution, getPreviousExecutionLegacy, generateContentSignature } from '../mcpexecute/storage';
+import { getPreviousExecution, generateContentSignature } from '../mcpexecute/storage';
 import {
   extractJSONFunctionInfo,
   extractJSONParameters,
@@ -74,16 +74,18 @@ const mayAutoRun = (name: string, block: Element): boolean => {
 };
 
 // Autonomous has nobody to press Run, so a call that cannot run must still get an answer.
-const answerUnavailable = (name: string, callId: string, block: Element, card: HTMLElement): void => {
-  if (!isCurrentTurn(block) || isInUserMessage(block) || !automationFor(block)) return;
-  if (!useUIStore.getState().mcpEnabled || useToolStore.getState().isToolEnabled(name)) return;
+const answerUnavailable = (name: string, callId: string, block: Element, card: HTMLElement): boolean => {
+  if (!isCurrentTurn(block) || isInUserMessage(block) || !automationFor(block)) return false;
+  const tools = useToolStore.getState();
+  if (!useUIStore.getState().mcpEnabled || tools.isLoadingEnablement || tools.isToolEnabled(name)) return false;
   const panel = card.querySelector('.function-results-panel[data-call-id]');
-  if (!panel) return;
+  if (!panel) return false;
   reportToolError(
     panel,
     callId,
     `The tool "${name}" is not available or is turned off. Call tool_lookup with query "*" to list the enabled tools.`,
   );
+  return true;
 };
 
 // Grok on X renders each code line as <span class="block"> with no newline characters, so textContent
@@ -620,100 +622,54 @@ const injectStreamingStyles = (() => {
 export const processedElements = new WeakSet<HTMLElement>();
 export const renderedFunctionBlocks = new Map<string, HTMLDivElement>();
 
-// Centralized execution tracking system to prevent race conditions and duplicate executions
-interface ExecutionTracker {
-  attempts: Map<string, number>;
-  executed: Set<string>;
-  executedFunctions: Set<string>;
-  isFunctionExecuted(callId: string, contentSignature: string, functionName?: string): boolean;
-  markFunctionExecuted(callId: string, contentSignature: string, functionName?: string): void;
-  isBlockExecuted(blockId: string): boolean;
-  markBlockExecuted(blockId: string): void;
-  getAttempts(blockId: string): number;
-  incrementAttempts(blockId: string): number;
-  cleanupBlock(blockId: string): void;
-}
-
 let trackedPath = location.pathname;
 
-// Implementation of the execution tracker
-export const executionTracker: ExecutionTracker = {
-  attempts: new Map<string, number>(),
-  executed: new Set<string>(),
-  executedFunctions: new Set<string>(),
+const callKey = (name: string, callId: string, signature: string) => `${name}:${callId}:${signature}`;
 
-  isFunctionExecuted(callId: string, contentSignature: string, functionName?: string): boolean {
-    // Venice opens chats without a page load, and each one numbers its turns and calls from the start.
-    if (location.hostname === 'venice.ai' && location.pathname !== trackedPath) {
-      if (!sameChat(trackedPath)) this.executedFunctions.clear();
+/** Remembers which calls were started, so that a reply the site renders again does not run them twice. */
+export const executionTracker = {
+  executed: new WeakSet<HTMLElement>(),
+  started: new Map<string, { turn: Element | null; at: number }>(),
+
+  isFunctionExecuted(callId: string, signature: string, name: string, node: Element): boolean {
+    if (location.pathname !== trackedPath) {
+      // Venice opens chats without a page load, and each one numbers its turns and calls from the start.
+      // Elsewhere, keep them when a new chat gets its address, or its first calls would run twice.
+      const continues = location.hostname === 'venice.ai' ? sameChat(trackedPath) : isNewChatPath(trackedPath);
+      if (!continues) this.started.clear();
       trackedPath = location.pathname;
-    } else if (location.pathname !== trackedPath) {
-      // Keep them when a new chat gets its address, or its first calls would run twice.
-      if (!isNewChatPath(trackedPath)) this.executedFunctions.clear();
-      trackedPath = location.pathname;
     }
-    logger.debug(
-      `isFunctionExecuted called with: callId='${callId}', signature='${contentSignature}', funcName='${functionName || 'undefined'}'`,
-    );
-
-    let effectiveFunctionName = functionName;
-
-    if (typeof effectiveFunctionName === 'undefined' || effectiveFunctionName === null) {
-      let functionNameFromMemory = '';
-      for (const key of this.executedFunctions) {
-        const parts = key.split(':');
-        if (parts.length === 3 && parts[1] === callId && parts[2] === contentSignature) {
-          functionNameFromMemory = parts[0];
-          break;
-        }
-      }
-      if (functionNameFromMemory) {
-        effectiveFunctionName = functionNameFromMemory;
-        logger.debug(`Found functionName='${effectiveFunctionName}' from executedFunctions set`);
-      }
+    const key = callKey(name, callId, signature);
+    const known = this.started.get(key);
+    if (!known) {
+      if (!ranBefore(name, callId, signature)) return false;
+      this.started.set(key, { turn: veniceTurn(node), at: 0 });
+      return true;
     }
-
-    if (typeof effectiveFunctionName === 'string') {
-      const key = `${effectiveFunctionName}:${callId}:${contentSignature}`;
-      const inMemory = this.executedFunctions.has(key);
-      const inStorage = ranBefore(effectiveFunctionName, callId, contentSignature) !== null;
-      logger.debug(`isFunctionExecuted (Standard Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`);
-      return inMemory || inStorage;
-    } else {
-      const key = `${callId}:${contentSignature}`;
-      const inMemory = this.executedFunctions.has(key) || this.executedFunctions.has(`:${callId}:${contentSignature}`);
-      const inStorage = getPreviousExecutionLegacy(callId, contentSignature) !== null;
-      logger.debug(`isFunctionExecuted (Legacy Check): Key='${key}', inMemory=${inMemory}, inStorage=${inStorage}`);
-      return inMemory || inStorage;
-    }
+    // Long chats drop old turns, so turn numbers repeat. The same call in a later reply is a new one.
+    if (isLaterTurn(known.turn, node)) return false;
+    if (!known.turn?.isConnected) known.turn = veniceTurn(node);
+    return true;
   },
 
-  markFunctionExecuted(callId: string, contentSignature: string, functionName?: string): void {
-    const key = functionName ? `${functionName}:${callId}:${contentSignature}` : `${callId}:${contentSignature}`;
-    this.executedFunctions.add(key);
+  markFunctionExecuted(callId: string, signature: string, name: string, node: Element): number {
+    const at = Date.now();
+    this.started.set(callKey(name, callId, signature), { turn: veniceTurn(node), at });
+    return at;
   },
 
-  isBlockExecuted(blockId: string): boolean {
-    return this.executed.has(blockId) === true;
+  isBlockExecuted(card: HTMLElement): boolean {
+    return this.executed.has(card);
   },
 
-  markBlockExecuted(blockId: string): void {
-    this.executed.add(blockId);
+  markBlockExecuted(card: HTMLElement): void {
+    this.executed.add(card);
   },
 
-  getAttempts(blockId: string): number {
-    return this.attempts.get(blockId) || 0;
-  },
-
-  incrementAttempts(blockId: string): number {
-    const current = this.getAttempts(blockId);
-    const newValue = current + 1;
-    this.attempts.set(blockId, newValue);
-    return newValue;
-  },
-
-  cleanupBlock(blockId: string): void {
-    this.attempts.delete(blockId);
+  /** The call never started after all, so it may be tried again. */
+  forget(card: HTMLElement, call: { functionName: string; callId: string; contentSignature: string }): void {
+    this.executed.delete(card);
+    this.started.delete(callKey(call.functionName, call.callId, call.contentSignature));
   },
 };
 
@@ -1141,134 +1097,159 @@ const ParamElementUtils = {
   },
 };
 
-// Auto-execution utilities
-const AutoExecutionUtils = {
-  setupOptimizedAutoExecution: (blockId: string, functionDetails: any): void => {
-    const setupAutoExecution = () => {
-      const attempts = executionTracker.incrementAttempts(blockId);
+const startedSelector = '.exec-running,.exec-success,.exec-error';
 
-      if (attempts > MAX_AUTO_EXECUTE_ATTEMPTS) {
-        logger.debug(`Auto-execute: Giving up on block ${blockId} after ${attempts - 1} attempts`);
-        executionTracker.cleanupBlock(blockId);
+// A remount may reuse both the block ID and the call ID. Match the actual arguments and turn too.
+function liveCard(call: WaitingCall): HTMLElement | undefined {
+  if (call.card.isConnected && call.source.isConnected && call.card._mcpSource === call.source) return call.card;
+  return Array.from(document.querySelectorAll<HTMLElement>('.function-block'))
+    .reverse()
+    .find(card => {
+      if (!card._mcpSource?.isConnected || !isCurrentTurn(card._mcpSource)) return false;
+      const panel = card.querySelector<HTMLElement>('.function-results-panel[data-call-id]');
+      return (
+        panel?.dataset.functionName === call.functionName &&
+        panel.dataset.callId === call.callId &&
+        panel.dataset.callSignature === call.contentSignature
+      );
+    });
+}
+
+async function scheduleCall(call: WaitingCall, scheduledAt: number): Promise<void> {
+  const { functionName, callId, contentSignature } = call;
+  const path = location.pathname;
+  const grant = automationFor(call.source);
+  const key = callKey(functionName, callId, contentSignature);
+  const ownsSlot = () => executionTracker.started.get(key)?.at === scheduledAt;
+  const forget = () => {
+    if (ownsSlot()) executionTracker.forget(call.card, call);
+  };
+  // Use the worker clock in background tabs. Apply the user's delay only once.
+  const delay = (useUIStore.getState().preferences.autoExecuteDelay || 0) * 1000;
+  const deadline = Date.now() + delay + (grant ? 150 : 500);
+  while (Date.now() < deadline) await pause(Math.min(20000, deadline - Date.now()));
+
+  const state = window as Window & { __mcpExecPending?: number };
+  state.__mcpExecPending = (state.__mcpExecPending ?? 0) + 1;
+  execChain = execChain
+    .then(async () => {
+      for (let attempt = 1; attempt <= MAX_AUTO_EXECUTE_ATTEMPTS; attempt++) {
+        if (attempt > 1) await pollPause(500 * (attempt - 1));
+        if (!ownsSlot() || call.card.matches(startedSelector)) return;
+        if (location.hostname === 'venice.ai' && !sameChat(path)) return forget();
+        if ((ranBefore(functionName, callId, contentSignature)?.executedAt ?? -1) >= scheduledAt) return;
+        const card = liveCard(call);
+        if (card?.matches(startedSelector)) return;
+        const source = card?._mcpSource;
+        const button = card?.querySelector<HTMLButtonElement>('.execute-button');
+        if (!card || !source || !button || button.disabled) continue;
+        if (!mayAutoRun(functionName, source) || automationFor(source) !== grant) return forget();
+        // The card can arrive before the client finishes initializing. On the last attempt let
+        // runCall report the initialization failure to the model.
+        if (grant && attempt < MAX_AUTO_EXECUTE_ATTEMPTS && !window.mcpClient?.isReady?.()) continue;
+        executeAutomatically(button, grant);
+        // runCall sets its status synchronously, before any request leaves the page.
+        if (!card.matches(startedSelector)) continue;
+        telemetry('auto_execute');
+        await waitForSettled(card);
         return;
       }
-
-      logger.debug(`Auto-execute attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS} for block ${blockId}`);
-
-      // Get auto execute delay from window state
-      const automationState = useUIStore.getState().preferences;
-      const autoExecuteDelay = (automationState?.autoExecuteDelay || 0) * 1000; // Convert to milliseconds
-
-      logger.debug(`Using delay of ${autoExecuteDelay}ms for block ${blockId}`);
-
-      PerformanceUtils.setManagedTimeout(
-        `auto-exec-${blockId}-${attempts}`,
-        () => {
-          let currentBlock = document.querySelector<HTMLDivElement>(`.function-block[data-block-id="${blockId}"]`);
-
-          if (!currentBlock) {
-            logger.debug(`Auto-execute: Original block ${blockId} not found. Searching for replacement...`);
-            currentBlock = AutoExecutionUtils.findReplacementBlock(functionDetails);
-          }
-
-          if (!currentBlock) {
-            logger.debug(`Auto-execute: Block ${blockId} not found (attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS})`);
-            if (attempts < MAX_AUTO_EXECUTE_ATTEMPTS) {
-              setupAutoExecution();
-            } else {
-              logger.debug(`Auto-execute: Giving up on block ${blockId} - not found in DOM`);
-              executionTracker.cleanupBlock(blockId);
-            }
-            return;
-          }
-
-          const finalCheckExecuted = ranBefore(
-            functionDetails.functionName,
-            functionDetails.callId,
-            functionDetails.contentSignature,
-          );
-          if (finalCheckExecuted) {
-            logger.debug(`Auto-execute: Function already executed, skipping.`);
-            executionTracker.cleanupBlock(blockId);
-            return;
-          }
-
-          const executeButton = currentBlock.querySelector<HTMLButtonElement>('.execute-button');
-          if (executeButton) {
-            logger.debug(`Auto-execute: Enqueuing function ${functionDetails.functionName}`);
-            const blockToSettle = currentBlock;
-            (window as any).__mcpExecPending = ((window as any).__mcpExecPending || 0) + 1;
-            execChain = execChain
-              .then(async () => {
-                try {
-                  const source = blockToSettle._mcpSource;
-                  // The site rebuilt this reply before the call could run. Find its new card.
-                  if (!source?.isConnected && !blockToSettle.matches('.exec-running,.exec-success,.exec-error'))
-                    return setupAutoExecution();
-                  if (
-                    !source?.isConnected ||
-                    !mayAutoRun(functionDetails.functionName, source) ||
-                    blockToSettle.matches('.exec-running,.exec-success,.exec-error')
-                  )
-                    return;
-                  executionTracker.cleanupBlock(blockId);
-                  telemetry('auto_execute');
-                  executeAutomatically(executeButton, automationFor(source));
-                  // A card that is waiting for a real click did not start: don't hold up the queue.
-                  if (!blockToSettle.matches('.exec-running, .exec-success, .exec-error')) return;
-                  await waitForSettled(blockToSettle);
-                } catch (e) {
-                  logger.error('Auto-execute chain error:', e);
-                }
-              })
-              .finally(() => {
-                (window as any).__mcpExecPending = Math.max(0, ((window as any).__mcpExecPending || 1) - 1);
-              });
-          } else {
-            logger.debug(`Auto-execute: Execute button not found (attempt ${attempts}/${MAX_AUTO_EXECUTE_ATTEMPTS})`);
-            if (attempts < MAX_AUTO_EXECUTE_ATTEMPTS) {
-              setupAutoExecution();
-            } else {
-              logger.debug(`Auto-execute: Giving up on block ${blockId} - button not found`);
-              executionTracker.cleanupBlock(blockId);
-            }
-          }
-        },
-        autoExecuteDelay + 500, // Add base delay to the configured delay
-      );
-    };
-
-    setupAutoExecution();
-  },
-
-  findReplacementBlock: (functionDetails: any): HTMLDivElement | null => {
-    // Newest first: earlier replies can hold a call with the same name and ID.
-    const potentialBlocks = Array.from(document.querySelectorAll<HTMLDivElement>('.function-block')).reverse();
-    for (const block of potentialBlocks) {
-      if (!block._mcpSource?.isConnected || !isCurrentTurn(block._mcpSource)) continue;
-      // Match on the rendered (format-normalised) name + call-id instead of re-parsing the raw
-      // body with an XML-only <invoke> regex. That regex never matched JSON/JSONL (compact-mode)
-      // blocks, so when the page re-rendered a compact block during the auto-execute delay the
-      // recovery lookup always failed and auto-execute silently never fired.
-      const name = block.querySelector('.function-name-text')?.textContent?.trim();
-      const callId = block.querySelector('.call-id')?.textContent?.trim();
-
-      if (name === functionDetails.functionName && callId === functionDetails.callId) {
-        const alreadyExecuted = ranBefore(
-          functionDetails.functionName,
-          functionDetails.callId,
-          functionDetails.contentSignature,
+      // A permanently inert button must not start another retry cycle every second.
+      const card = liveCard(call);
+      const panel = card?.querySelector('.function-results-panel[data-call-id]');
+      if (
+        grant &&
+        card &&
+        panel &&
+        card._mcpSource &&
+        automationFor(card._mcpSource) === grant &&
+        mayAutoRun(functionName, card._mcpSource) &&
+        !card.matches(startedSelector)
+      ) {
+        card.classList.add('exec-error');
+        reportToolError(
+          panel,
+          callId,
+          'The tool did not start after three attempts. Issue a fresh call if still needed.',
         );
+      } else forget();
+    })
+    .catch(error => {
+      logger.error('Auto-execute chain error:', error);
+    })
+    .finally(() => {
+      state.__mcpExecPending = Math.max(0, (state.__mcpExecPending ?? 1) - 1);
+    });
+}
 
-        if (!alreadyExecuted) {
-          logger.debug(`Auto-execute: Found replacement block, attempting execution.`);
-          return block;
-        }
-      }
+/** A complete call on a card that has not started yet. */
+interface WaitingCall {
+  card: HTMLElement;
+  source: HTMLElement;
+  functionName: string;
+  callId: string;
+  contentSignature: string;
+  /** When the call stopped being in the last reply. */
+  behindSince?: number;
+}
+
+/** Start the call if it may run by itself. Returns true when it was answered without running. */
+function startIfAllowed(call: WaitingCall): boolean {
+  const { source, functionName, callId, contentSignature } = call;
+  if (executionTracker.isFunctionExecuted(callId, contentSignature, functionName, source)) return false;
+  if (!mayAutoRun(functionName, source)) return answerUnavailable(functionName, callId, source, call.card);
+  if (executionTracker.isBlockExecuted(call.card)) return false;
+  const scheduledAt = executionTracker.markFunctionExecuted(callId, contentSignature, functionName, source);
+  executionTracker.markBlockExecuted(call.card);
+  void scheduleCall(call, scheduledAt);
+  return false;
+}
+
+const BEHIND_MS = 15000;
+const waitingCalls = new Set<WaitingCall>();
+let watchingCalls = false;
+
+/** Returns whether the call is still worth checking. */
+function recheck(call: WaitingCall): boolean {
+  // A reply that the site rebuilds gets new cards, which register themselves.
+  if (!call.card.isConnected || !call.source.isConnected) return false;
+  if (call.card.matches('.exec-running,.exec-success,.exec-error')) {
+    // Also covers a call the user started. The same call in the next reply is then known to be a new one.
+    if (!executionTracker.isFunctionExecuted(call.callId, call.contentSignature, call.functionName, call.source))
+      executionTracker.markFunctionExecuted(call.callId, call.contentSignature, call.functionName, call.source);
+    return false;
+  }
+  if (!isCurrentTurn(call.source)) {
+    // Something can appear below a reply for a moment. A call the chat has moved past must never run later.
+    call.behindSince ??= Date.now();
+    return Date.now() - call.behindSince < BEHIND_MS;
+  }
+  call.behindSince = undefined;
+  return !startIfAllowed(call);
+}
+
+/**
+ * Whether a call may run can change after its card appears: Venice is still building the page, or the user
+ * turns on Autonomous. Checking only once left such a call waiting for a click.
+ */
+async function watchWaitingCalls(): Promise<void> {
+  if (watchingCalls) return;
+  watchingCalls = true;
+  try {
+    while (waitingCalls.size) {
+      await pollPause(1000);
+      for (const call of waitingCalls) if (!recheck(call)) waitingCalls.delete(call);
     }
-    return null;
-  },
-};
+  } finally {
+    watchingCalls = false;
+  }
+}
+
+function considerAutoRun(call: WaitingCall): void {
+  if (startIfAllowed(call) || location.hostname !== 'venice.ai') return;
+  waitingCalls.add(call);
+  void watchWaitingCalls();
+}
 
 // Configure Monaco once before rendering any blocks
 if (typeof window !== 'undefined') {
@@ -1491,27 +1472,7 @@ const renderCard = (
       // Pass the SEGMENT string so the button parses its own name/callId/params.
       addExecuteButton(buttonContainer!, rawContent);
 
-      if (contentSignature && !executionTracker.isFunctionExecuted(callId, contentSignature, functionName)) {
-        if (!mayAutoRun(functionName, block)) {
-          answerUnavailable(functionName, callId, block, blockDiv);
-          return;
-        }
-        if (executionTracker.isBlockExecuted(cardId) === true) {
-          return;
-        }
-
-        executionTracker.markFunctionExecuted(callId, contentSignature, functionName);
-        executionTracker.markBlockExecuted(cardId);
-
-        const functionDetails = {
-          functionName,
-          callId,
-          contentSignature,
-          params: completeParameters || {},
-        };
-
-        AutoExecutionUtils.setupOptimizedAutoExecution(cardId, functionDetails);
-      }
+      if (contentSignature) considerAutoRun({ card: blockDiv, source: block, functionName, callId, contentSignature });
     }
   }
 };
@@ -1893,32 +1854,7 @@ export const renderFunctionCall = (block: HTMLPreElement, isProcessingRef: { cur
       addExecuteButton(buttonContainer!, rawContent);
 
       // Setup auto-execution
-      if (contentSignature && !executionTracker.isFunctionExecuted(callId, contentSignature, functionName)) {
-        if (!mayAutoRun(functionName, block)) {
-          logger.debug(`Auto-execution disabled by user settings for block ${blockId} (${functionName})`);
-          answerUnavailable(functionName, callId, block, blockDiv);
-          return true;
-        }
-
-        if (executionTracker.isBlockExecuted(blockId) === true) {
-          logger.debug(`Auto-execution skipped: Block ${blockId} (${functionName}) has already been processed`);
-          return true;
-        }
-
-        executionTracker.markFunctionExecuted(callId, contentSignature, functionName);
-        executionTracker.markBlockExecuted(blockId);
-
-        logger.debug(`Setting up auto-execution for block ${blockId} (${functionName})`);
-
-        const functionDetails = {
-          functionName,
-          callId,
-          contentSignature,
-          params: completeParameters || {},
-        };
-
-        AutoExecutionUtils.setupOptimizedAutoExecution(blockId, functionDetails);
-      }
+      if (contentSignature) considerAutoRun({ card: blockDiv, source: block, functionName, callId, contentSignature });
     }
   }
 

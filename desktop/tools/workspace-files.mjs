@@ -8,7 +8,11 @@ import path from 'node:path';
 import { z } from 'zod';
 
 const limit = 10 * 1024 * 1024;
-const relative = z.string().min(1).max(512).describe('Path relative to the selected project folder.');
+const relative = z
+  .string()
+  .min(1)
+  .max(512)
+  .describe('Project-relative path, or an absolute drive path when Autonomous access to all drives is enabled.');
 const directory = relative.optional().describe('Subfolder in the project. Defaults to ".".');
 const text = z.string().max(200000);
 const recoveryId = z.string().uuid();
@@ -97,15 +101,29 @@ export class ProjectWorkspace {
     this.recovery = recovery;
   }
 
+  // Scope belongs to one approved call. Never change the workspace shared by sessions.
+  withDriveAccess() {
+    return Object.assign(Object.create(this), { driveAccess: true });
+  }
+
+  pathBase(input) {
+    if (!path.isAbsolute(input)) return { base: this.root, rest: input };
+    if (!this.driveAccess || !/^[a-z]:[\\/]/i.test(input))
+      throw Error('Use a project-relative path. Absolute drive paths require Autonomous file access to all drives.');
+    return { base: path.parse(input).root, rest: input.slice(3) };
+  }
+
   // Only the final component may be missing. Reject junctions, alternate streams,
   // device names and Win32 path aliases before touching the target.
   resolveProjectPath(input = '.', create = false) {
     if (fs.realpathSync.native(this.root) !== this.root) throw Error('Project location changed. Restart the helper.');
     if (input === '.' && !create) return this.root;
-    if (path.isAbsolute(input) || /[:<>"|?*\x00-\x1f]/.test(input)) throw Error('Use a relative project path.');
-    const parts = input.split(/[\\/]/).filter(p => p && p !== '.');
+    const { base, rest } = this.pathBase(input);
+    if (!rest && !create) return fs.realpathSync.native(base);
+    if (/[:<>"|?*\x00-\x1f]/.test(rest)) throw Error('Invalid path.');
+    const parts = rest.split(/[\\/]/).filter(p => p && p !== '.');
     if (!parts.length) throw Error('A file or directory name is required.');
-    let current = this.root;
+    let current = base;
     for (const [i, part] of parts.entries()) {
       if (/[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(part))
         throw Error('Unsafe or reserved path component.');
@@ -115,7 +133,7 @@ export class ProjectWorkspace {
       if (info.isSymbolicLink() || (i < parts.length - 1 && !info.isDirectory()))
         throw Error('Links and junctions are unsupported.');
       const actual = fs.realpathSync.native(current);
-      const rel = path.relative(this.root, actual);
+      const rel = path.relative(base, actual);
       if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel))
         throw Error('Path outside the project.');
     }
@@ -127,7 +145,11 @@ export class ProjectWorkspace {
     const id = randomUUID();
     const folder = path.join(this.recovery, id);
     fs.mkdirSync(folder, { recursive: true });
-    const relativePath = file => file && path.relative(this.root, file);
+    const relativePath = file => {
+      if (!file) return undefined;
+      const rel = path.relative(this.root, file);
+      return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? file : rel;
+    };
     const record = { root: this.root, path: relativePath(target), action, after, to: relativePath(to) };
     fs.writeFileSync(path.join(folder, 'restore.json'), JSON.stringify(record), { flag: 'wx' });
     if (bytes) {
@@ -184,9 +206,10 @@ export class ProjectWorkspace {
   }
 
   createDirectory(input) {
-    if (path.isAbsolute(input) || input.split(/[\\/]/).includes('..')) throw Error('Use a relative project path.');
-    let rel = '';
-    for (const segment of input.split(/[\\/]/).filter(v => v && v !== '.')) {
+    const { base, rest } = this.pathBase(input);
+    if (rest.split(/[\\/]/).includes('..')) throw Error('Use a relative project path.');
+    let rel = path.isAbsolute(input) ? base : '';
+    for (const segment of rest.split(/[\\/]/).filter(v => v && v !== '.')) {
       rel = path.join(rel, segment);
       const dir = this.resolveProjectPath(rel, true);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir);

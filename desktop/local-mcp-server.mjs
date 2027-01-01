@@ -120,7 +120,11 @@ function describeRequest(project, name, args) {
 }
 
 /** screen runs the screen tools. onConnections and onResult keep the window up to date. */
-export function createLocalMcpServer(project, requestDesktopApproval, { screen, onConnections, onResult } = {}) {
+export function createLocalMcpServer(
+  project,
+  requestDesktopApproval,
+  { screen, onConnections, onResult, onActivity, allowsAnyPath } = {},
+) {
   const sessions = new Map();
   let queue = Promise.resolve();
   let current;
@@ -148,110 +152,137 @@ export function createLocalMcpServer(project, requestDesktopApproval, { screen, 
 
   function registerSessionTools(transport) {
     const mcp = new McpServer({ name: 'BotSailer', version: desktopPackage.version });
+    // Keep the request and its actual response together, including calls that skip the approval queue.
+    function register(name, schema, run) {
+      mcp.registerTool(name, schema, async (args, context) => {
+        const finish = onActivity?.(name, args);
+        try {
+          let decision;
+          const response = await run(args, context, reason => {
+            decision = reason;
+          });
+          finish?.(response, decision);
+          return response;
+        } catch (error) {
+          finish?.(makeToolResponse(error.message, true));
+          throw error;
+        }
+      });
+    }
     const isSessionActive = () => sessions.has(transport.sessionId);
     const findOwnJob = id => {
       const job = jobs.get(id);
       return job?.owner === sessions.get(transport.sessionId)?.origin ? job : undefined;
     };
     for (const [name, [description, fields]] of Object.entries(operations)) {
-      mcp.registerTool(name, { description, inputSchema: z.strictObject(fields) }, async (args, { signal, _meta }) => {
-        const started = Date.now();
-        const remaining = () => callBudgetMs - (Date.now() - started);
-        const release = await takeTurn(signal, callBudgetMs - 6000);
-        if (!release)
-          return makeToolResponse('Not run: an earlier request is still waiting for an answer on the desktop.', true);
-        let approved = false;
-        const run = async () => {
-          const startsCommand = ['run_command', 'run_terminal', 'run_python'].includes(name);
-          // Terminal commands can be long-lived servers, so they only block starting another command.
-          if (
-            current &&
-            !current.finished &&
-            (startsCommand || (!current.terminal && !allowedDuringProjectCommand.has(name)))
-          )
-            return makeToolResponse(
-              'A command is still running. Use command_status or cancel_command with job_id ' +
-                current.id +
-                '\nIt was started with: ' +
-                current.command.slice(0, 200),
-              true,
-            );
-          const key = _meta?.['botsailer.app/automation'];
-          const automation = typeof key === 'string' && /^[a-f0-9-]{36}$/.test(key) ? key : undefined;
-          if (
-            // Stopping your own command needs no approval.
-            name !== 'cancel_command' &&
-            !(await requestDesktopApproval(
-              name,
-              describeRequest(project, name, args),
-              sessions.get(transport.sessionId)?.origin,
-              signal,
-              transport.sessionId,
-              automation,
-            ))
-          )
-            return makeToolResponse('Declined or timed out on the desktop.', true);
-          approved = name !== 'cancel_command';
-          if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
-          if (name === 'http_request') return makeToolResponse(await sendHttpRequest(args, signal, remaining()));
-          if (Object.hasOwn(screenTools, name)) return await runScreenTool(screen, name, args, signal, remaining());
-          if (Object.hasOwn(mediaTools, name))
-            return makeToolResponse(await runMediaTool(screen, project, name, args, signal, remaining()));
-          if (Object.hasOwn(onlineTools, name))
-            return makeToolResponse(await runOnlineTool(name, args, signal, remaining()));
-          if (name === 'memory') return makeToolResponse(runMemoryTool(args));
-          if (name === 'github_actions')
-            return makeToolResponse(await runGitHubTool(project, args, signal, remaining()));
-          if (startsCommand) {
-            // The browser can reconnect while a command runs, so the extension owns the job, not the connection.
-            const job = { owner: sessions.get(transport.sessionId).origin, terminal: name !== 'run_command' };
-            const waitMs = Math.max(1000, remaining() - 1000);
-            const result =
-              name === 'run_python'
-                ? startPython(job, project, args, Math.min(20000, waitMs))
-                : job.terminal
-                  ? startTerminalCommand(job, project, args, Math.min(10000, waitMs))
-                  : startProjectCommand(job, project, args);
-            if (job.child) {
-              current = job;
-              jobs.set(job.id, job);
-              if (jobs.size > 20) jobs.delete(jobs.keys().next().value);
+      register(
+        name,
+        { description, inputSchema: z.strictObject(fields) },
+        async (args, { signal, _meta }, onDecline) => {
+          const started = Date.now();
+          const remaining = () => callBudgetMs - (Date.now() - started);
+          const release = await takeTurn(signal, callBudgetMs - 6000);
+          if (!release)
+            return makeToolResponse('Not run: an earlier request is still waiting for an answer on the desktop.', true);
+          let approved = false;
+          const run = async () => {
+            const startsCommand = ['run_command', 'run_terminal', 'run_python'].includes(name);
+            // Terminal commands can be long-lived servers, so they only block starting another command.
+            if (
+              current &&
+              !current.finished &&
+              (startsCommand || (!current.terminal && !allowedDuringProjectCommand.has(name)))
+            )
+              return makeToolResponse(
+                'A command is still running. Use command_status or cancel_command with job_id ' +
+                  current.id +
+                  '\nIt was started with: ' +
+                  current.command.slice(0, 200),
+                true,
+              );
+            const key = _meta?.['botsailer.app/automation'];
+            const automation = typeof key === 'string' && /^[a-f0-9-]{36}$/.test(key) ? key : undefined;
+            if (
+              // Stopping your own command needs no approval.
+              name !== 'cancel_command' &&
+              !(await requestDesktopApproval(
+                name,
+                describeRequest(project, name, args),
+                sessions.get(transport.sessionId)?.origin,
+                signal,
+                transport.sessionId,
+                automation,
+                onDecline,
+              ))
+            )
+              return makeToolResponse('Declined or timed out on the desktop.', true);
+            approved = name !== 'cancel_command';
+            if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
+            const workspace =
+              (Object.hasOwn(files, name) || Object.hasOwn(mediaTools, name) || Object.hasOwn(discovery, name)) &&
+              allowsAnyPath?.(sessions.get(transport.sessionId)?.origin, automation)
+                ? project.withDriveAccess()
+                : project;
+            if (name === 'http_request') return makeToolResponse(await sendHttpRequest(args, signal, remaining()));
+            if (Object.hasOwn(screenTools, name)) return await runScreenTool(screen, name, args, signal, remaining());
+            if (Object.hasOwn(mediaTools, name))
+              return makeToolResponse(await runMediaTool(screen, workspace, name, args, signal, remaining()));
+            if (Object.hasOwn(onlineTools, name))
+              return makeToolResponse(await runOnlineTool(name, args, signal, remaining()));
+            if (name === 'memory') return makeToolResponse(runMemoryTool(args));
+            if (name === 'github_actions')
+              return makeToolResponse(await runGitHubTool(project, args, signal, remaining()));
+            if (startsCommand) {
+              // The browser can reconnect while a command runs, so the extension owns the job, not the connection.
+              const job = { owner: sessions.get(transport.sessionId).origin, terminal: name !== 'run_command' };
+              const waitMs = Math.max(1000, remaining() - 1000);
+              const result =
+                name === 'run_python'
+                  ? startPython(job, project, args, Math.min(20000, waitMs))
+                  : job.terminal
+                    ? startTerminalCommand(job, project, args, Math.min(10000, waitMs))
+                    : startProjectCommand(job, project, args);
+              if (job.child) {
+                current = job;
+                jobs.set(job.id, job);
+                if (jobs.size > 20) jobs.delete(jobs.keys().next().value);
+              }
+              signal.addEventListener('abort', () => void stopCommand(job), { once: true });
+              const text = await result;
+              return makeToolResponse({ text, images: job.images }, job.failed);
             }
-            signal.addEventListener('abort', () => void stopCommand(job), { once: true });
-            const text = await result;
-            return makeToolResponse({ text, images: job.images }, job.failed);
+            if (name === 'cancel_command') {
+              const job = findOwnJob(args.job_id);
+              if (!job) throw Error('No matching job.');
+              const { text, failed } = await stopCommand(job);
+              return makeToolResponse(text, failed);
+            }
+            const result = Object.hasOwn(typescriptTools, name)
+              ? runTypeScriptTool(project, name, args)
+              : Object.hasOwn(discovery, name)
+                ? runInspectionTool(workspace, name, args)
+                : Object.hasOwn(skillTools, name)
+                  ? runSkillTool(project, name, args)
+                  : Object.hasOwn(gitTools, name)
+                    ? runGitTool(project, name, args)
+                    : workspace.runFileTool(name, args);
+            return makeToolResponse(
+              typeof result === 'string' && result.length > 30000
+                ? result.slice(0, 30000) + '\n[Output truncated]'
+                : result,
+            );
+          };
+          try {
+            const response = await run().catch(error => makeToolResponse(describeError(project, error, args), true));
+            if (approved) onResult?.(name, !response.isError);
+            return response;
+          } finally {
+            release();
           }
-          if (name === 'cancel_command') {
-            const job = findOwnJob(args.job_id);
-            if (!job) throw Error('No matching job.');
-            const { text, failed } = await stopCommand(job);
-            return makeToolResponse(text, failed);
-          }
-          const result = Object.hasOwn(typescriptTools, name)
-            ? runTypeScriptTool(project, name, args)
-            : Object.hasOwn(discovery, name)
-              ? runInspectionTool(project, name, args)
-              : Object.hasOwn(skillTools, name)
-                ? runSkillTool(project, name, args)
-                : Object.hasOwn(gitTools, name)
-                  ? runGitTool(project, name, args)
-                  : project.runFileTool(name, args);
-          return makeToolResponse(
-            typeof result === 'string' && result.length > 30000
-              ? result.slice(0, 30000) + '\n[Output truncated]'
-              : result,
-          );
-        };
-        try {
-          const response = await run().catch(error => makeToolResponse(describeError(project, error, args), true));
-          if (approved) onResult?.(name, !response.isError);
-          return response;
-        } finally {
-          release();
-        }
-      });
+        },
+      );
     }
-    mcp.registerTool(
+    register(
       'command_status',
       {
         description: 'Read the latest output of a started command using its job_id.',
@@ -264,7 +295,7 @@ export function createLocalMcpServer(project, requestDesktopApproval, { screen, 
       },
     );
     let tasks = [];
-    mcp.registerTool(
+    register(
       'task_list',
       {
         description: 'Read the session checklist or replace it with a new ordered list. Does not modify files.',

@@ -170,7 +170,7 @@ namespace BotSailer {
       decline = Find<Button>("Decline");
       allOff = Find<Button>("AllOff");
 
-      foreach (var name in new[] { "Autonomous", "Everything", "Screen", "Control" }) {
+      foreach (var name in new[] { "Autonomous", "AnyPath", "Everything", "Screen", "Control" }) {
         var key = name.ToLowerInvariant();
         var toggle = Find<ToggleButton>(name);
         System.Windows.Automation.AutomationProperties.SetHelpText(toggle, (string)toggle.Tag);
@@ -182,6 +182,9 @@ namespace BotSailer {
         toggle.Unchecked += changed;
         switches[key] = toggle;
       }
+      var switchScroll = Find<ScrollViewer>("SwitchScroll");
+      View.SizeChanged += (s, e) => switchScroll.MaxHeight = Math.Max(140, View.ActualHeight - 390);
+      Find<Button>("ClearActivity").Click += (s, e) => App.Send(new Args { { "type", "clearActivity" } });
       allOff.Click += (s, e) => StopAll();
       chooseProject.Click += (s, e) => {
         if (busyPort) App.Send(new Args { { "type", "retry" } });
@@ -252,6 +255,12 @@ namespace BotSailer {
       switch (Str(message, "type")) {
         case "state": ShowState(message); break;
         case "request": ShowRequest(message); break;
+        case "cleared":
+          if (details != null) details.Close();
+          activityList.Children.Clear();
+          activityEmpty.Visibility = Visibility.Visible;
+          break;
+        case "details": ShowDetails(message); break;
         case "activity": ShowActivity(message); break;
         case "extension": ShowExtension(message); break;
         case "open": Start(Str(message, "address"), null); break;
@@ -292,7 +301,7 @@ namespace BotSailer {
         Grid.SetRow(card, low ? 2 : 3);
         Grid.SetRowSpan(card, low ? 2 : 1);
       }
-      Find<FrameworkElement>("SwitchCard").Visibility = low && (waiting || setupOpen) ? Visibility.Hidden : Visibility.Visible;
+      Find<FrameworkElement>("SwitchScroll").Visibility = low && (waiting || setupOpen) ? Visibility.Hidden : Visibility.Visible;
     }
 
     /// <summary>
@@ -377,6 +386,9 @@ namespace BotSailer {
       applying = true;
       foreach (var entry in switches) entry.Value.IsChecked = on(entry.Key);
       applying = false;
+      switches["anypath"].IsEnabled = on("autonomous");
+      switches["anypath"].Tag = on("anypath") ? "Autonomous can read, edit and delete across drives."
+        : "Off. Autonomous file tools stay in the project.";
       bool chats = on("autonomous") || on("everything");
       switches["screen"].IsEnabled = switches["control"].IsEnabled = chats;
       includeLabel.Opacity = chats ? 1 : 0.6;
@@ -416,10 +428,87 @@ namespace BotSailer {
       }
     }
 
+    Window details;
+    int detailId;
+    TextBox requestBox, responseBox;
+    CheckBox readable;
+    Args currentDetails;
+
+    void OpenDetails(int id, string title) {
+      if (details != null) details.Close();
+      detailId = id;
+      details = new Window {
+        Owner = View, Title = title + " - BotSailer", Width = Math.Min(800, SystemParameters.WorkArea.Width),
+        Height = Math.Min(700, SystemParameters.WorkArea.Height), MinWidth = 380, MinHeight = 320,
+        WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = View.Background,
+        Foreground = Color("Text"), FontFamily = View.FontFamily, FontSize = 14
+      };
+      var panel = new Grid { Margin = new Thickness(18) };
+      details.Content = panel;
+      readable = new CheckBox { Content = "Show command and text output", Foreground = Color("Teal"),
+        Margin = new Thickness(0, 0, 0, 8) };
+      readable.Checked += (s, e) => RenderDetails();
+      readable.Unchecked += (s, e) => RenderDetails();
+      panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+      panel.Children.Add(readable);
+      requestBox = AddSection(panel, "Request");
+      responseBox = AddSection(panel, "Response");
+      details.Closed += (s, e) => {
+        details = null;
+        detailId = 0;
+        currentDetails = null;
+        requestBox = responseBox = null;
+        readable = null;
+        App.Send(new Args { { "type", "details" }, { "id", 0 } });
+      };
+      details.Show();
+      App.Send(new Args { { "type", "details" }, { "id", id } });
+    }
+
+    TextBox AddSection(Grid panel, string label) {
+      var box = new TextBox {
+        IsReadOnly = true, FontFamily = new FontFamily("Consolas"), FontSize = 13,
+        Background = Color("Card"), Foreground = Color("Text"), BorderBrush = Color("Line"),
+        Padding = new Thickness(10), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.NoWrap
+      };
+      var header = new DockPanel { Margin = new Thickness(0, 8, 0, 6) };
+      var copy = new Button { Content = "Copy", Style = (Style)View.FindResource(typeof(Button)), Padding = new Thickness(10, 4, 10, 4) };
+      copy.Click += (s, e) => {
+        try { Clipboard.SetText(box.Text); copy.Content = "Copied"; }
+        catch (COMException) { copy.Content = "Try again"; }
+      };
+      box.TextChanged += (s, e) => copy.Content = "Copy";
+      DockPanel.SetDock(copy, Dock.Right);
+      header.Children.Add(copy);
+      header.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold });
+      Grid.SetRow(header, panel.RowDefinitions.Count);
+      panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+      Grid.SetRow(box, panel.RowDefinitions.Count);
+      panel.RowDefinitions.Add(new RowDefinition());
+      panel.Children.Add(header);
+      panel.Children.Add(box);
+      return box;
+    }
+
+    void ShowDetails(Args message) {
+      if (details == null || detailId != (int)message["id"]) return;
+      currentDetails = message;
+      RenderDetails();
+    }
+
+    void RenderDetails() {
+      if (currentDetails == null) return;
+      bool simple = readable.IsChecked == true;
+      requestBox.Text = (simple ? Str(currentDetails, "command") : null) ?? Str(currentDetails, "request");
+      responseBox.Text = (simple ? Str(currentDetails, "output") : null) ?? Str(currentDetails, "response");
+    }
+
     void ShowActivity(Args entry) {
       activityEmpty.Visibility = Visibility.Collapsed;
       int id = (int)entry["id"];
-      var row = activityList.Children.OfType<Grid>().FirstOrDefault(r => (int)r.Tag == id);
+      var button = activityList.Children.OfType<Button>().FirstOrDefault(r => (int)r.Tag == id);
+      var row = button == null ? null : (Grid)button.Content;
       if (row == null) {
         row = new Grid { Tag = id, Margin = new Thickness(0, 5, 6, 5) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
@@ -437,7 +526,13 @@ namespace BotSailer {
         row.Children.Add(time);
         row.Children.Add(text);
         row.Children.Add(badge);
-        activityList.Children.Insert(0, row);
+        button = new Button { Tag = id, Content = row, Padding = new Thickness(3, 0, 3, 0),
+          Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
+          HorizontalContentAlignment = HorizontalAlignment.Stretch, ToolTip = "View request and response" };
+        string title = Str(entry, "title");
+        System.Windows.Automation.AutomationProperties.SetName(button, "View request and response for " + title);
+        button.Click += (s, e) => OpenDetails(id, title);
+        activityList.Children.Insert(0, button);
         if (activityList.Children.Count > 100) activityList.Children.RemoveAt(100);
       }
       var state = (TextBlock)row.Children[2];

@@ -18,15 +18,60 @@ const turnList = (): Element[] =>
 
 export const lastTurn = (): Element | undefined => turnList().at(-1);
 
+/**
+ * Agent chats keep only the latest turn in one element, which they use again for every turn, and put the earlier
+ * messages before it. The user's message inside it is new in each turn, and the messages before it count up.
+ */
+export const turnMark = (turn: Element | null | undefined): Element | undefined =>
+  (turn?.hasAttribute('data-chat-turn-anchor') && turn.firstElementChild?.firstElementChild) || turn || undefined;
+
+const turnIndex = (turn: Element): number =>
+  turn.hasAttribute('data-chat-turn-anchor') && turn.parentElement
+    ? Array.from(turn.parentElement.children).indexOf(turn)
+    : turnList().indexOf(turn);
+
+/** Whether the AI's reply is over and holds nothing but its thoughts, so nobody would go on from here. */
+export function endedWithoutAnswer(turn: Element): boolean {
+  const reply = Array.from(turn.querySelectorAll('.assistant')).at(-1);
+  const content = reply?.querySelector('.assistant-content');
+  // Still thinking, or stopped. A stopped reply has a third part that says so.
+  if (!reply || !content || reply.querySelector('[data-testid^="agentic-"]') || reply.children.length > 2) return false;
+  if (content.querySelector('pre, code, .function-block, img, video, [role="alert"]')) return false;
+  // Ignore the collapsible thought transcript, including when expanded. Keep direct text nodes.
+  const text = Array.from(content.childNodes)
+    .filter(part => !(part as Element).firstElementChild?.matches('button[aria-expanded]'))
+    .map(part => part.textContent)
+    .join(' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!text) return true;
+  // Some models put just the screenshot plan in the final reply.
+  return /^(?:let me|i(?:['\u2019]ll| will)) (?:view|inspect|check|look at|open|review) (?:the |this |that )?(?:current |latest |new |captured )?(?:screenshot|screen capture|image)(?: now)?[.!\u2026]*$/i.test(
+    text,
+  );
+}
+
 export function isCurrentTurn(node: Element): boolean {
   if (!onVenice) return true;
   const turn = veniceTurn(node);
   return !!turn && turn === lastTurn() && !initialExamples.has(node);
 }
 
+/** Whether node belongs to a later reply than this earlier turn. False when that cannot be told for certain. */
+export function isLaterTurn(earlier: Element | null, node: Element): boolean {
+  const turn = onVenice ? veniceTurn(node) : null;
+  return (
+    !!turn &&
+    !!earlier?.isConnected &&
+    turn !== earlier &&
+    !!(earlier.compareDocumentPosition(turn) & Node.DOCUMENT_POSITION_FOLLOWING)
+  );
+}
+
 /** Where a call was made. Venice can rebuild a finished reply, so the element alone is not enough. */
 export interface CallPlace {
   turn: Element;
+  mark?: Element;
   index: number;
   text: string;
 }
@@ -38,7 +83,7 @@ const sourceText = (panel: Element) =>
 export function rememberPlace(panel: Element): CallPlace | undefined {
   const turn = onVenice ? veniceTurn(panel) : null;
   if (!turn) return places.get(panel);
-  const place = { turn, index: turnList().indexOf(turn), text: sourceText(panel) };
+  const place = { turn, mark: turnMark(turn), index: turnIndex(turn), text: sourceText(panel) };
   places.set(panel, place);
   return place;
 }
@@ -49,20 +94,23 @@ export const placeOf = (panel: Element) => places.get(panel) ?? rememberPlace(pa
 export function findTurn(place: CallPlace): Element | 'gone' | 'over' {
   const list = turnList();
   const { turn } = place;
-  if (turn.isConnected)
-    return list.some(t => t !== turn && turn.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)
-      ? 'over'
-      : turn;
-  if (list.length - 1 > place.index) return 'over';
+  if (turn.isConnected) {
+    if (list.some(t => t !== turn && turn.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)) return 'over';
+    // Loading older messages also moves the index, but leaves the user's message as it is.
+    return turnIndex(turn) > place.index && turnMark(turn) !== place.mark ? 'over' : turn;
+  }
   const last = list.at(-1);
+  const index = last ? turnIndex(last) : -1;
+  if (index > place.index) return 'over';
   if (
     !last ||
-    list.length - 1 !== place.index ||
+    index !== place.index ||
     !place.text ||
     !Array.from(last.querySelectorAll('pre,code')).some(el => el.textContent?.trim() === place.text)
   )
     return 'gone';
   place.turn = last;
+  place.mark = turnMark(last);
   return last;
 }
 
@@ -81,6 +129,6 @@ export const sameChat = (path: string) => {
 export function scopeSignature(signature: string, node: Element): string {
   if (!onVenice) return signature;
   const turn = veniceTurn(node);
-  const index = turn ? turnList().indexOf(turn) : -1;
+  const index = turn ? turnIndex(turn) : -1;
   return signature + ':turn-' + index;
 }

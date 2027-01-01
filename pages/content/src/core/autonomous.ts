@@ -26,7 +26,7 @@ let active: { id: string; path: string; file: boolean } | undefined;
 let firstMessageAt = 0;
 let watcher: ReturnType<typeof setInterval> | undefined;
 const listeners = new Set<() => void>();
-const subscribe = (listener: () => void) => {
+export const subscribeAutonomous = (listener: () => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -45,7 +45,7 @@ function isSameChat(): boolean {
   return true;
 }
 export const autonomousId = () => (active && isSameChat() ? active.id : undefined);
-export const useAutonomous = () => useSyncExternalStore(subscribe, autonomousId);
+export const useAutonomous = () => useSyncExternalStore(subscribeAutonomous, autonomousId);
 
 /** BotSailer or the user just sent a message from the message box. */
 export function noteMessageSent(): void {
@@ -85,7 +85,7 @@ function watch(on: boolean): void {
 }
 
 export const attachResultsAsFile = () => !!autonomousId() && !!active?.file;
-export const useFileResults = () => useSyncExternalStore(subscribe, attachResultsAsFile);
+export const useFileResults = () => useSyncExternalStore(subscribeAutonomous, attachResultsAsFile);
 export function setFileResults(checked: boolean, event: Event) {
   if (!active || !event.isTrusted) return;
   active.file = checked;

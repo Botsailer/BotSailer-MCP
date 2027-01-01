@@ -2,7 +2,11 @@
 import path from 'node:path';
 import { z } from 'zod';
 
-const file = z.string().min(1).max(512).describe('File in the project folder.');
+const file = z
+  .string()
+  .min(1)
+  .max(512)
+  .describe('Project file or absolute drive path with Autonomous access to all drives.');
 const place = z.number().min(-20000).max(20000);
 const page = z.number().int().min(1).max(10000).optional().describe('Page of a PDF. Default 1.');
 

@@ -64,7 +64,7 @@ export function* walkProjectFiles(project, start, { ignored = false, depth = 0 }
 
 /** Git answers from its index and applies .gitignore. Other folders are walked. */
 export function listProjectFiles(project, start = '.', ignored = false) {
-  if (!ignored && fs.existsSync(path.join(project.root, '.git'))) {
+  if (!ignored && !path.isAbsolute(start) && fs.existsSync(path.join(project.root, '.git'))) {
     try {
       const found = runGit(project.root, ['ls-files', '-z', '-co', '--exclude-standard', '--', start]);
       // Installed packages are never the project's own code, even without a .gitignore.
@@ -171,7 +171,9 @@ function formatMatches(file, lines, matches, context) {
 }
 
 export function searchProjectFiles(project, args) {
-  const start = args.path?.replace(/\\/g, '/').replace(/\/+$/, '') || '.';
+  const start = /^[a-z]:[\\/]+$/i.test(args.path)
+    ? args.path
+    : args.path?.replace(/\\/g, '/').replace(/\/+$/, '') || '.';
   const single = fs.statSync(project.resolveProjectPath(start)).isFile();
   const glob = args.glob && anyDepth(args.glob);
   const exclude = args.exclude && anyDepth(args.exclude);
@@ -195,7 +197,7 @@ export function searchProjectFiles(project, args) {
       break;
     }
     if (!find) {
-      if (!single && !fs.existsSync(path.join(project.root, file))) continue; // deleted but still in the index
+      if (!single && !fs.existsSync(path.resolve(project.root, file))) continue; // deleted but still in the index
       out.push(file);
       matched++;
       shown++;

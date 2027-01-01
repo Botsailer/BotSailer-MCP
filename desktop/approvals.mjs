@@ -79,12 +79,14 @@ export const formatValue = value =>
 
 /** Using the PC returns pictures of it, so control always includes the screen and never outlasts it. */
 function flip(switches, name, on) {
+  if (name === 'anypath' && !switches.autonomous) return;
+  if (name === 'autonomous' && !on) switches.anypath = false;
   switches[name] = on;
   if (name === 'control' && on) switches.screen = true;
   if (name === 'screen' && !on) switches.control = false;
 }
 
-const allOff = () => ({ autonomous: false, everything: false, screen: false, control: false });
+const allOff = () => ({ autonomous: false, anypath: false, everything: false, screen: false, control: false });
 
 /**
  * onChange runs when a switch or the trusted extension changes, onRequest when a call needs an answer,
@@ -123,6 +125,7 @@ export function createApprovals({ extension, onChange, onRequest, onDecision, ti
     request.signal.removeEventListener('abort', request.onAbort);
     onRequest?.(undefined);
     onDecision?.(request, allowed, how);
+    if (!allowed) request.onDecline?.(how);
     request.resolve(allowed);
   }
 
@@ -137,6 +140,9 @@ export function createApprovals({ extension, onChange, onRequest, onDecision, ti
     },
     get extension() {
       return extension;
+    },
+    allowsAnyPath(origin, automation) {
+      return !!automation && !!extension && extension === origin && switches.autonomous && switches.anypath;
     },
     setSwitch(name, on) {
       if (!Object.hasOwn(switches, name) || switches[name] === !!on) return;
@@ -171,9 +177,9 @@ export function createApprovals({ extension, onChange, onRequest, onDecision, ti
       }
       settle(choice === 'allow' || choice === 'always', 'user');
     },
-    request(name, args, origin, signal, _session, automation) {
+    request(name, args, origin, signal, _session, automation, onDecline) {
       if (signal.aborted) return Promise.resolve(false);
-      const request = { id: ++lastId, name, args, origin, automation, signal };
+      const request = { id: ++lastId, name, args, origin, automation, signal, onDecline };
       if (isCovered(request)) {
         onDecision?.(request, true, 'switch');
         return Promise.resolve(true);

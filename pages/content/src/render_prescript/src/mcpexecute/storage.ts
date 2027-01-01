@@ -350,30 +350,6 @@ export const getPreviousExecution = (
 };
 
 /**
- * Check if a function has been previously executed (backward compatibility version)
- *
- * @param callId Unique ID for the function call
- * @param contentSignature Hash or signature of the function content
- * @returns The executed function record if found, null otherwise
- */
-export const getPreviousExecutionLegacy = (callId: string, contentSignature: string): ExecutedFunction | null => {
-  const currentUrl = window.location.href;
-  const storage = getURLBasedStorage();
-
-  // Check if URL exists in storage
-  if (!storage[currentUrl]) {
-    return null;
-  }
-
-  // Find by callId and contentSignature
-  const functionEntry = Object.entries(storage[currentUrl]).find(
-    ([_, func]) => func.callId === callId && func.contentSignature === contentSignature,
-  );
-
-  return functionEntry ? functionEntry[1] : null;
-};
-
-/**
  * Generate a content signature for a function call
  *
  * @param functionName Name of the function
