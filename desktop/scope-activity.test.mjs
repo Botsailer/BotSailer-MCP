@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -9,6 +10,36 @@ import { createActivity } from './activity.mjs';
 import { createApprovals } from './approvals.mjs';
 import { ProjectWorkspace } from './tools/workspace-files.mjs';
 import { createLocalMcpServer } from './local-mcp-server.mjs';
+
+test('A WebSocket handshake returns its headers and releases the desktop queue', { timeout: 5000 }, async t => {
+  const endpoint = http.createServer((req, res) => {
+    if (!req.headers.upgrade) return res.end('ready');
+    res.writeHead(101, { Connection: 'Upgrade', Upgrade: 'websocket' });
+    res.flushHeaders();
+  });
+  const server = createLocalMcpServer({}, async () => true);
+  const client = new Client({ name: 'test', version: '1' });
+  t.after(async () => {
+    await client.close();
+    server.stop();
+    endpoint.close();
+    endpoint.closeAllConnections();
+  });
+  for (const listener of [endpoint, server])
+    await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+  const origin = 'chrome-extension://' + 'a'.repeat(32);
+  await client.connect(
+    new SSEClientTransport(new URL('http://127.0.0.1:' + server.address().port + '/sse'), {
+      requestInit: { headers: { origin } },
+      eventSourceInit: { fetch: (url, opts) => fetch(url, { ...opts, headers: { ...opts.headers, origin } }) },
+    }),
+  );
+  const url = 'http://127.0.0.1:' + endpoint.address().port;
+  const request = headers => client.callTool({ name: 'http_request', arguments: { url, headers, timeout_seconds: 1 } });
+  const handshake = await request({ Connection: 'Upgrade', Upgrade: 'websocket' });
+  assert.match(handshake.content[0].text, /HTTP 101[\s\S]*Upgrade: websocket/i);
+  assert.match((await request({})).content[0].text, /ready/);
+});
 
 test('Activity keeps complete payloads paired across overlapping calls and clears pending results', () => {
   const messages = [];

@@ -102,6 +102,7 @@ function runWindow(folder) {
 
   let update;
   let isUpdating = false;
+  let restarting = false;
   const showUpdate = (text, action, enabled = true) => window.send({ type: 'update', text, action, enabled });
   async function checkForUpdate() {
     if (isUpdating) return;
@@ -121,6 +122,7 @@ function runWindow(folder) {
     // Only the packaged EXE can replace itself.
     if (!sea.isSea()) return window.send({ type: 'open', address: releasePage });
     isUpdating = true;
+    window.send({ type: 'permissions', available: false });
     let shown;
     try {
       await installUpdate(update, process.execPath, percent => {
@@ -133,6 +135,7 @@ function runWindow(folder) {
       quit();
     } catch (problem) {
       isUpdating = false;
+      window.send({ type: 'permissions', available: true });
       update = undefined;
       showUpdate('Update failed. ' + problem.message, 'Check again');
       window.send({ type: 'open', address: releasePage });
@@ -178,7 +181,19 @@ function runWindow(folder) {
   }
 
   window.on('message', message => {
-    if (message.type === 'details') activity.select(message.id);
+    if (message.type === 'restartPermissions' && sea.isSea()) {
+      if (isUpdating) return window.send({ type: 'permissions', available: false });
+      if (restarting) return;
+      restarting = true;
+      approvals.stopAll();
+      server?.stop();
+      server = undefined;
+      window.send({ type: 'relaunch', executable: process.execPath });
+    } else if (message.type === 'restartCancelled' && restarting) {
+      restarting = false;
+      if (project) openProject(project.root);
+    } else if (restarting) return;
+    else if (message.type === 'details') activity.select(message.id);
     else if (message.type === 'clearActivity') activity.clear();
     else if (message.type === 'switch') approvals.setSwitch(message.name, message.on);
     else if (message.type === 'answer') approvals.answer(message.id, message.choice);
@@ -196,6 +211,7 @@ function runWindow(folder) {
   process.on('SIGINT', quit);
   process.on('SIGTERM', quit);
 
+  window.send({ type: 'permissions', available: sea.isSea() });
   window.send({ type: 'extension', ...extension, wanted: !settings.connected });
   if (sea.isSea()) void removeOldVersion(process.execPath);
   void checkForUpdate();

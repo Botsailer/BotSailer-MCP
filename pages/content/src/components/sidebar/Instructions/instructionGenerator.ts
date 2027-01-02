@@ -1,4 +1,5 @@
 // pages/content/src/utils/instructionGenerator.ts
+import { ASKING_NOTE, localPcNote } from './instructionGeneratorCompact';
 import { jsonSchemaToCsn } from './schema_converter';
 import { chatgptInstructions } from './website_specific_instruction/chatgpt';
 import { geminiInstructions } from './website_specific_instruction/gemini';
@@ -305,7 +306,7 @@ ClassName | Custom class | User
 
   // instructions += 'Print it exactly, there is a capturing tool which needs prinited text to run the tool manually\n\n';
 
-  //add custom instructions code here
+  instructions += localPcNote(tools) + ASKING_NOTE;
   // Add custom instructions if enabled and available
   if (customInstructionsEnabled && customInstructions && customInstructions.trim()) {
     instructions += '<custom_instructions>\n';

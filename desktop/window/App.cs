@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -115,6 +116,8 @@ namespace BotSailer {
   class MainWindow {
     public readonly Window View;
     readonly Dictionary<string, ToggleButton> switches = new Dictionary<string, ToggleButton>();
+    readonly ToggleButton administrator;
+    readonly bool elevated;
     readonly Action stopRunning;
     readonly TextBlock statusText, notice, projectName, projectPath, activityEmpty, requestTitle, requestSource, requestWarning, footer, versionText, setupNote;
     readonly System.Windows.Shapes.Ellipse statusDot;
@@ -169,6 +172,16 @@ namespace BotSailer {
       always = Find<Button>("Always");
       decline = Find<Button>("Decline");
       allOff = Find<Button>("AllOff");
+      administrator = Find<ToggleButton>("Administrator");
+      using (var identity = WindowsIdentity.GetCurrent())
+        elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+      administrator.IsChecked = elevated;
+      if (elevated) {
+        View.Title += " (Administrator)";
+        administrator.Tag = "Running as administrator. Turn off to restart through Windows Explorer.";
+      }
+      administrator.Checked += ChangePermissions;
+      administrator.Unchecked += ChangePermissions;
 
       foreach (var name in new[] { "Autonomous", "AnyPath", "Everything", "Screen", "Control" }) {
         var key = name.ToLowerInvariant();
@@ -216,7 +229,7 @@ namespace BotSailer {
       HwndSource.FromHwnd(handle).AddHook(OnMessage);
       // Ctrl+Alt+Backspace, without repeats while it is held.
       bool hasKey = Native.RegisterHotKey(handle, 1, 0x4000 | 1 | 2, 0x08);
-      footer.Text = hasKey ? "Ctrl+Alt+Backspace stops the AI and turns everything off." : "Close this window to stop the AI.";
+      footer.Text = hasKey ? "Ctrl+Alt+Backspace stops the AI and resets approvals." : "Close this window to stop the AI.";
     }
 
     IntPtr OnMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) {
@@ -251,8 +264,39 @@ namespace BotSailer {
       return args.TryGetValue(key, out value) ? value as string : null;
     }
 
+    void ChangePermissions(object sender, RoutedEventArgs e) {
+      if (administrator.IsChecked == elevated) return;
+      administrator.IsChecked = elevated;
+      string prompt = elevated ? "Restart BotSailer with standard Windows permissions?" :
+        "Restart BotSailer as administrator for this session? Approved commands will have administrator rights.";
+      if (MessageBox.Show(View, prompt + "\n\nThis stops current work and resets all approval switches.",
+          "BotSailer permissions", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+      administrator.IsEnabled = false;
+      App.Send(new Args { { "type", "restartPermissions" } });
+    }
+
+    void Relaunch(string executable) {
+      try {
+        // A direct child would inherit our elevated token. Ask the desktop shell to reopen the EXE instead.
+        var start = elevated
+          ? new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+              "\"" + executable + "\"") { UseShellExecute = false }
+          : new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = true, Verb = "runas" };
+        using (System.Diagnostics.Process.Start(start)) {}
+        View.Close();
+      } catch (Exception error) {
+        administrator.IsEnabled = true;
+        App.Send(new Args { { "type", "restartCancelled" } });
+        var win = error as System.ComponentModel.Win32Exception;
+        if (win == null || win.NativeErrorCode != 1223)
+          MessageBox.Show(View, error.Message, "Could not restart BotSailer", MessageBoxButton.OK, MessageBoxImage.Error);
+      }
+    }
+
     public void Apply(Args message) {
       switch (Str(message, "type")) {
+        case "permissions": administrator.IsEnabled = (bool)message["available"]; break;
+        case "relaunch": Relaunch(Str(message, "executable")); break;
         case "state": ShowState(message); break;
         case "request": ShowRequest(message); break;
         case "cleared":

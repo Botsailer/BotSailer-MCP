@@ -59,7 +59,9 @@ To approve ahead of time, turn on a switch in the window before you send your pr
 | **See the screen** | Also screenshots and the text in open windows, for the chats above |
 | **Use the mouse and keyboard** | Also clicking and typing in any app, for the chats above. Turns on **See the screen** too, because each action can return a picture |
 
-The switches are off each time BotSailer opens, and when you choose another project. They belong to one browser extension. A different one has to ask first. **Turn all off** or **Ctrl+Alt+Backspace** turns them off, declines a waiting request and stops the mouse and keyboard at once.
+The approval switches are off each time BotSailer opens, and when you choose another project. They belong to one browser extension. A different one has to ask first. **Reset approvals** or **Ctrl+Alt+Backspace** turns them off, declines a waiting request and stops the mouse and keyboard at once.
+
+**Run as administrator** restarts the Windows EXE for one session through Windows User Account Control. Switching permissions stops current work and resets approvals, even if you cancel the Windows prompt. Approved commands inherit administrator rights. Turn the administrator switch off to reopen through Windows Explorer. Changing projects and turning off approvals leave the Windows privilege level unchanged.
 
 **A switch covers terminal commands, deletion and HTTP requests.** Use it only while you trust the content of the chats it covers. Text in a web page or file can contain hidden instructions for the AI.
 

@@ -136,8 +136,11 @@
     <ScrollViewer Grid.Row="2" x:Name="SwitchScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Border x:Name="SwitchCard" Style="{StaticResource CardBox}" Margin="0,0,0,12">
       <StackPanel>
+        <ToggleButton x:Name="Administrator" Style="{StaticResource Switch}" Content="Run as administrator"
+                      IsEnabled="False" Tag="Restart the packaged EXE with elevated permissions for this session."/>
+        <Border Height="1" Background="{StaticResource Line}" Margin="0,6,0,10"/>
         <DockPanel>
-          <Button x:Name="AllOff" Content="Turn all off" DockPanel.Dock="Right" Padding="10,4" FontSize="12"/>
+          <Button x:Name="AllOff" Content="Reset approvals" DockPanel.Dock="Right" Padding="10,4" FontSize="12"/>
           <TextBlock Text="Run without asking" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
         <TextBlock x:Name="Notice" Text="BotSailer asks you before every action." Foreground="{StaticResource Muted}" FontSize="12"

@@ -39,6 +39,13 @@ function exchange(url, { method, headers, body, insecure, signal }) {
     // A fresh connection per request. Never reuse one that was opened with other TLS settings.
     const request = client.request(url, { method, headers, signal, agent: false, rejectUnauthorized: !insecure });
     request.on('error', reject);
+    // Upgrades and CONNECT hand off the socket without a normal response body or end event.
+    const handshake = (response, socket) => {
+      socket.destroy();
+      resolve({ response, body: Buffer.alloc(0), truncated: false });
+    };
+    request.once('upgrade', handshake);
+    request.once('connect', handshake);
     request.on('response', response => {
       const chunks = [];
       let size = 0;

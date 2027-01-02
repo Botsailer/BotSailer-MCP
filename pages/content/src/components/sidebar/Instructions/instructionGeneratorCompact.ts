@@ -106,8 +106,8 @@ export const abilitiesNote = (tools: Array<{ name: string }>): string => {
 - These tools are real and connected. Do the work yourself by writing the tool call. Do not say that you have no
   shell, file or PC access when a listed tool provides it, and do not hand the user a script or command to run and
   paste back.
-- Write the tool call in the reply itself, never only in your thinking. Until the task is finished, end every reply
-  with a tool call or a question, not with a plan such as "Let me look at the screenshot".
+- Write the tool call in the reply itself, never only in your thinking. Take the next authorized step
+  without asking the user to say "go" or repeat an approval.
 - When something fails, find the cause with the tools: run the check, read the result, fix it and try again.
 - If you need something that is not listed, call tool_lookup with query "*" first, because tools can connect later.
   If it is still missing, tell the user exactly what is missing.
@@ -120,11 +120,20 @@ export const abilitiesNote = (tools: Array<{ name: string }>): string => {
 export const localPcNote = (tools: Array<{ name: string }>): string => {
   const has = (name: string) => tools.some(tool => tool.name === name);
   const lines: string[] = [];
+  if (has('run_terminal') || has('run_command') || has('run_python') || has('control_computer'))
+    lines.push(
+      `- If access is denied, check the path, project scope and tool permissions first. Only if the task requires
+  Windows administrator rights, explain why and let the user choose Run as administrator in BotSailer Desktop.
+  Never toggle it or approve UAC yourself. Restarting stops work and resets approvals. After reconnecting,
+  verify what completed before resuming.`,
+    );
   if (has('http_request'))
     lines.push(
       `- http_request is your axios / Postman / curl: any method, any headers, any body. It runs on the user's own PC
   and uses their own internet connection, not a cloud server. Prefer it to any built-in fetch or browsing
   tool for APIs, for custom headers, for localhost, and for sites that refuse cloud or data-center traffic.
+- HTTP 101 reports a protocol upgrade. The tool closes the socket after returning the headers. Use a WebSocket
+  client to test messages. For long-lived streams, use a short timeout_seconds and send the probe alone.
 - It is not a browser and does not run JavaScript. If a response is a CAPTCHA or bot check (for example
   Cloudflare "Just a moment..."), do not keep retrying or try to defeat it. Open the page in the user's
   browser if browser tools are listed, look for an official API, or ask the user.`,
@@ -164,11 +173,18 @@ export const localPcNote = (tools: Array<{ name: string }>): string => {
 
 /** Venice's own question card has shown one-letter questions ("w", "q") in the middle of a task. */
 export const ASKING_NOTE = `ASKING THE USER
-- Ask only when you cannot continue without the user. Ask in your normal reply text, not with a built-in
-  question card or ask-user tool.
+- Never invoke questionnaire, ask-user or built-in question cards, even as a test.
+- Ask in normal reply text only when you cannot continue without the user.
+- A skipped question is not approval. Continue independent work without repeating the question.
 - Write one complete question that says what you need and why. Never send a single letter, a search query
   or a placeholder as a question.
-- After a <function_result>, continue the task. If the result did not help, say so and try another way.
+- After a <function_result>, continue the task. Respect declines and cancellations.
+
+DESKTOP QUEUE
+- "Not run" means that call did not start. If another tool is running, wait for its result before retrying
+  the skipped call once, on its own. If the outcome of a change is unclear, check its effects before repeating it.
+- Only report a pending desktop approval when the result explicitly says so. A queue timeout alone does not
+  identify a dialog. Never tell the user to dismiss a chat card or press Escape to clear the desktop queue.
 
 `;
 

@@ -127,6 +127,7 @@ export function createLocalMcpServer(
 ) {
   const sessions = new Map();
   let queue = Promise.resolve();
+  let activeTool;
   let current;
   // Older commands stay reachable, because they may have left a program running.
   const jobs = new Map();
@@ -182,8 +183,12 @@ export function createLocalMcpServer(
           const started = Date.now();
           const remaining = () => callBudgetMs - (Date.now() - started);
           const release = await takeTurn(signal, callBudgetMs - 6000);
-          if (!release)
-            return makeToolResponse('Not run: an earlier request is still waiting for an answer on the desktop.', true);
+          if (!release) {
+            if (signal.aborted) return makeToolResponse('Request cancelled while queued.', true);
+            const busy = activeTool ? ` ${activeTool.name} is ${activeTool.phase}.` : '';
+            return makeToolResponse(`Not run: desktop queue timed out after 22 seconds.${busy}`, true);
+          }
+          activeTool = { name, phase: 'waiting for desktop approval' };
           let approved = false;
           const run = async () => {
             const startsCommand = ['run_command', 'run_terminal', 'run_python'].includes(name);
@@ -217,6 +222,7 @@ export function createLocalMcpServer(
             )
               return makeToolResponse('Declined or timed out on the desktop.', true);
             approved = name !== 'cancel_command';
+            activeTool.phase = 'running';
             if (!isSessionActive() || signal.aborted) return makeToolResponse('Request cancelled.', true);
             const workspace =
               (Object.hasOwn(files, name) || Object.hasOwn(mediaTools, name) || Object.hasOwn(discovery, name)) &&
@@ -277,6 +283,7 @@ export function createLocalMcpServer(
             if (approved) onResult?.(name, !response.isError);
             return response;
           } finally {
+            activeTool = undefined;
             release();
           }
         },
